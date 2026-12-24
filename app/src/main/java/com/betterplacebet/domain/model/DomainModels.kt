@@ -145,7 +145,10 @@ data class MonteCarloReport(
 data class AzuroOutcome(
     val outcomeId: String,
     val label: String,
-    val decimalOdds: Double
+    val decimalOdds: Double,
+    val conditionId: String = "",
+    val marketLabel: String = "Match Result",
+    val sharpFairOdds: Double? = null
 )
 
 @Serializable
@@ -156,7 +159,53 @@ data class AzuroMarketCard(
     val sportGuess: SportType?,
     val startsAtEpochMs: Long,
     val outcomes: List<AzuroOutcome>,
-    val dappUrl: String
+    val dappUrl: String,
+    val isLiveAzuroFeed: Boolean = true,
+    val sourceNote: String = "Azuro V3 · Polygon USDT (0% porez)"
+)
+
+@Serializable
+data class AzuroSlipLeg(
+    val id: String, // "${gameId}_${conditionId}_${outcomeId}"
+    val gameId: String,
+    val conditionId: String,
+    val outcomeId: String,
+    val matchTitle: String,
+    val sport: SportType,
+    val marketLabel: String,
+    val selectionLabel: String,
+    val decimalOdds: Double,
+    val sharpFairOdds: Double? = null,
+    val dappUrl: String = ""
+)
+
+@Serializable
+data class AzuroSlipQuote(
+    val combinedOdds: Double,
+    val maxBetUsdt: Double? = null,
+    val fromLiveRelayer: Boolean = false
+)
+
+@Serializable
+data class TopRecommendedPick(
+    val rank: Int,
+    val eventId: String,
+    val sport: SportType,
+    val leagueName: String,
+    val matchTitle: String,
+    val marketLabel: String,
+    val recommendedSelection: String,
+    val badgeLabel: String,
+    val badgeType: String, // "ARB", "EV", "STEAM", "SHARP"
+    val fairDecimalOdds: Double,
+    val referenceOdds: Double,
+    val minEvOddsCrypto: Double,
+    val minEvOddsHrNet: Double,
+    val evPercentCrypto: Double?,
+    val confidencePercent: Int,
+    val reasonHr: String,
+    val commenceTimeEpochMs: Long,
+    val isLive: Boolean = false
 )
 
 @Serializable

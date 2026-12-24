@@ -4,11 +4,17 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.betterplacebet.data.local.SecurePreferencesManager
+import com.betterplacebet.data.remote.AzuroService
+import com.betterplacebet.data.remote.WalletConnectionState
+import com.betterplacebet.data.remote.Web3WalletConnector
 import com.betterplacebet.data.repository.AiRepository
 import com.betterplacebet.data.repository.BetRepository
 import com.betterplacebet.data.repository.ScannerRepository
 import com.betterplacebet.domain.math.CroatianTaxEngine
 import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.AzuroMarketCard
+import com.betterplacebet.domain.model.AzuroSlipLeg
+import com.betterplacebet.domain.model.AzuroSlipQuote
 import com.betterplacebet.domain.model.BetRecord
 import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
@@ -38,7 +44,8 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 data class ScannerUiState(
-    val selectedSport: SportType = SportType.FOOTBALL,
+    /** null = "Svi sportovi" (All Sports across Football, NBA, NHL, NFL, Tennis) */
+    val selectedSport: SportType? = null,
     val timeHorizon: TimeHorizonFilter = TimeHorizonFilter.HOURS_24,
     val marketFilter: MarketFilter = MarketFilter.MAIN_LINES,
     val sourceFilter: SourceFilter = SourceFilter.ALL,
@@ -47,6 +54,7 @@ data class ScannerUiState(
     val onlyEdgeSignals: Boolean = false,
     val onlyWatchlist: Boolean = false,
     val includeAllPolymarketCategories: Boolean = false,
+    val showAllSportsQuotaConfirm: Boolean = false,
     val isRefreshing: Boolean = false,
     val isRefreshingLiveScores: Boolean = false,
     val isScanningOcr: Boolean = false,
@@ -56,6 +64,9 @@ data class ScannerUiState(
     val activeLiveCenterCard: MatchOddsCard? = null,
     val activeLiveCenterDetail: LiveMatchInfo? = null,
     val isLoadingLiveCenter: Boolean = false,
+    val azuroSlipLegs: List<AzuroSlipLeg> = emptyList(),
+    val azuroSlipQuote: AzuroSlipQuote? = null,
+    val isQuotingAzuroSlip: Boolean = false,
     val statusBanner: String? = null,
     val errorBanner: String? = null
 )
@@ -64,7 +75,8 @@ class ScannerViewModel(
     private val scannerRepository: ScannerRepository,
     private val betRepository: BetRepository,
     private val aiRepository: AiRepository,
-    private val prefs: SecurePreferencesManager
+    private val prefs: SecurePreferencesManager,
+    private val walletConnector: Web3WalletConnector
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScannerUiState())
@@ -73,8 +85,10 @@ class ScannerViewModel(
     val settings: StateFlow<AppSettings> = prefs.settings
     val quotaStatus: StateFlow<QuotaStatus> = prefs.quotaStatus
     val walletBalances: StateFlow<WalletBalances> = prefs.walletBalances
+    val walletConnection: StateFlow<WalletConnectionState> = walletConnector.state
     val liveScoreboard: StateFlow<List<LiveMatchInfo>> = scannerRepository.liveScores
-    val azuroMarkets = scannerRepository.azuroMarkets
+    val azuroMarkets: StateFlow<List<AzuroMarketCard>> = scannerRepository.azuroMarkets
+    val azuroFeedNotice: StateFlow<String?> = scannerRepository.azuroFeedNotice
 
     val openExposureEur: StateFlow<Double> = betRepository.observePortfolioSummary()
         .map { it.openExposureEur }
@@ -106,8 +120,11 @@ class ScannerViewModel(
         scannerRepository.observeCachedPolymarket()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun selectSport(sport: SportType) {
+    fun selectSport(sport: SportType?) {
         _uiState.value = _uiState.value.copy(selectedSport = sport, errorBanner = null, statusBanner = null)
+        if (_uiState.value.sourceFilter == SourceFilter.AZURO) {
+            refreshAzuroOnly()
+        }
     }
 
     fun selectTimeHorizon(horizon: TimeHorizonFilter) {
@@ -124,7 +141,7 @@ class ScannerViewModel(
             current.copy(selectedLeagueKeys = updated)
         }
         val label = sport.leagues.firstOrNull { it.apiKey == leagueApiKey }?.displayName ?: leagueApiKey
-        _uiState.value = _uiState.value.copy(statusBanner = "Active league set to $label — tap Refresh or Live.")
+        _uiState.value = _uiState.value.copy(statusBanner = "Aktivna liga: $label — klikni Refresh ili Live.")
     }
 
     fun selectMarketFilter(filter: MarketFilter) {
@@ -133,6 +150,9 @@ class ScannerViewModel(
 
     fun selectSourceFilter(filter: SourceFilter) {
         _uiState.value = _uiState.value.copy(sourceFilter = filter, errorBanner = null, statusBanner = null)
+        if (filter == SourceFilter.AZURO && azuroMarkets.value.isEmpty()) {
+            refreshAzuroOnly()
+        }
     }
 
     fun selectPreviewVenue(venue: BookmakerVenue) {
@@ -157,15 +177,166 @@ class ScannerViewModel(
 
     fun setDevigMethod(method: DevigMethod) {
         prefs.updateSettings { it.copy(devigMethod = method) }
-        _uiState.value = _uiState.value.copy(statusBanner = "Recalculated consensus fair odds with ${method.label} (0 API calls).")
+        _uiState.value = _uiState.value.copy(statusBanner = "Preračunate fair kvote (${method.label}, 0 API poziva).")
     }
 
     fun toggleWatchlistPin(card: MatchOddsCard) {
         viewModelScope.launch {
             val pinned = scannerRepository.toggleWatchlistPin(card)
             _uiState.value = _uiState.value.copy(
-                statusBanner = if (pinned) "★ Pinned ${card.matchTitle} to Watchlist." else "Removed ${card.matchTitle} from Watchlist."
+                statusBanner = if (pinned) "★ Dodano na Watchlist: ${card.matchTitle}" else "Uklonjeno s Watchlista: ${card.matchTitle}"
             )
+        }
+    }
+
+    // --- Web3 Wallet Connect helpers ---
+    fun buildPhantomConnectUrl(): String = walletConnector.buildPhantomConnectUrl()
+
+    fun connectMetaMaskAddress(address: String) {
+        viewModelScope.launch {
+            walletConnector.connectMetaMaskAddress(address)
+                .onSuccess { addr ->
+                    _uiState.value = _uiState.value.copy(
+                        statusBanner = "MetaMask spojen: ${walletConnector.shortAddr(addr)} (Polygon USDT/USDC sinkroniziran).",
+                        errorBanner = null
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(errorBanner = err.message ?: "Neispravna MetaMask adresa.")
+                }
+        }
+    }
+
+    fun connectPhantomAddressManual(address: String) {
+        viewModelScope.launch {
+            walletConnector.connectPhantomAddressManual(address)
+                .onSuccess { addr ->
+                    _uiState.value = _uiState.value.copy(
+                        statusBanner = "Phantom spojen: ${walletConnector.shortAddr(addr)}.",
+                        errorBanner = null
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(errorBanner = err.message ?: "Neispravna Phantom adresa.")
+                }
+        }
+    }
+
+    fun disconnectMetaMask() {
+        walletConnector.disconnectMetaMask()
+        _uiState.value = _uiState.value.copy(statusBanner = "MetaMask odspojen.")
+    }
+
+    fun disconnectPhantom() {
+        walletConnector.disconnectPhantom()
+        _uiState.value = _uiState.value.copy(statusBanner = "Phantom odspojen.")
+    }
+
+    // --- Azuro Bet Slip Management ---
+    fun toggleAzuroSlipLeg(leg: AzuroSlipLeg) {
+        val current = _uiState.value.azuroSlipLegs
+        val updated = if (current.any { it.id == leg.id }) {
+            current.filterNot { it.id == leg.id }
+        } else {
+            // Replace same-game selection to keep valid Azuro combo slip (1 leg per game)
+            current.filterNot { it.gameId == leg.gameId } + leg
+        }
+        _uiState.value = _uiState.value.copy(
+            azuroSlipLegs = updated,
+            statusBanner = if (updated.size > current.size) {
+                "Dodano na Azuro listić: ${leg.selectionLabel} @ ${String.format(Locale.US, "%.2f", leg.decimalOdds)}"
+            } else {
+                null
+            }
+        )
+        quoteCurrentAzuroSlip(updated)
+    }
+
+    fun removeAzuroSlipLeg(legId: String) {
+        val updated = _uiState.value.azuroSlipLegs.filterNot { it.id == legId }
+        _uiState.value = _uiState.value.copy(azuroSlipLegs = updated)
+        quoteCurrentAzuroSlip(updated)
+    }
+
+    fun clearAzuroSlip() {
+        _uiState.value = _uiState.value.copy(azuroSlipLegs = emptyList(), azuroSlipQuote = null)
+    }
+
+    private fun quoteCurrentAzuroSlip(legs: List<AzuroSlipLeg>) {
+        if (legs.isEmpty()) {
+            _uiState.value = _uiState.value.copy(azuroSlipQuote = null, isQuotingAzuroSlip = false)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isQuotingAzuroSlip = true)
+            val quote = scannerRepository.calculateAzuroSlipQuote(legs)
+            _uiState.value = _uiState.value.copy(azuroSlipQuote = quote, isQuotingAzuroSlip = false)
+        }
+    }
+
+    fun logAzuroSlipToTracker(stakeUsdt: Double) {
+        val legs = _uiState.value.azuroSlipLegs
+        if (legs.isEmpty() || stakeUsdt <= 0.0) return
+        viewModelScope.launch {
+            val combinedOdds = _uiState.value.azuroSlipQuote?.combinedOdds
+                ?: legs.fold(1.0) { acc, leg -> acc * leg.decimalOdds }
+            val combinedFair = if (legs.all { it.sharpFairOdds != null && it.sharpFairOdds > 1.0 }) {
+                legs.fold(1.0) { acc, leg -> acc * (leg.sharpFairOdds ?: 1.0) }
+            } else null
+            val evPct = combinedFair?.let { ((1.0 / it) * combinedOdds - 1.0) * 100.0 }
+            val usdtToEur = walletBalances.value.usdtToEurRate
+            val stakeEur = stakeUsdt * usdtToEur
+
+            val matchTitle = if (legs.size == 1) {
+                legs.first().matchTitle
+            } else {
+                "Azuro Combo (${legs.size} para): " + legs.joinToString(" + ") { it.selectionLabel }
+            }
+            val market = if (legs.size == 1) legs.first().marketLabel else "Azuro Combo (${legs.size} legs)"
+            val selection = legs.joinToString(" | ") { "${it.selectionLabel} @ ${String.format(Locale.US, "%.2f", it.decimalOdds)}" }
+
+            betRepository.logBet(
+                BetRecord(
+                    matchName = matchTitle,
+                    sport = legs.first().sport,
+                    market = market,
+                    selection = selection,
+                    bookmaker = BookmakerVenue.AZURO,
+                    stakeEur = stakeEur,
+                    rawOdds = combinedOdds,
+                    netEffectiveOdds = combinedOdds,
+                    hrMtApplied = false,
+                    hrTaxApplied = false,
+                    sharpFairOddsAtPlacement = combinedFair,
+                    evPercentAtPlacement = evPct,
+                    notes = "Azuro Polygon USDT (${String.format(Locale.US, "%.2f", stakeUsdt)} USDT)"
+                )
+            )
+            _uiState.value = _uiState.value.copy(
+                azuroSlipLegs = emptyList(),
+                azuroSlipQuote = null,
+                statusBanner = "Azuro listić spremljen u Tracker: $${String.format(Locale.US, "%.2f", stakeUsdt)} USDT @ ${String.format(Locale.US, "%.2f", combinedOdds)} (0% porez)."
+            )
+        }
+    }
+
+    fun refreshAzuroOnly() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isRefreshing = true, errorBanner = null)
+            val state = _uiState.value
+            scannerRepository.refreshAzuroMarkets(state.selectedSport, cachedMatches.value)
+                .onSuccess { count ->
+                    _uiState.value = _uiState.value.copy(
+                        isRefreshing = false,
+                        statusBanner = "Azuro Polygon: učitano $count parova (0 Odds API kvote)."
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isRefreshing = false,
+                        errorBanner = err.message ?: "Azuro feed nije dostupan."
+                    )
+                }
         }
     }
 
@@ -175,14 +346,14 @@ class ScannerViewModel(
     fun refreshLiveScoresOnly() {
         if (_uiState.value.isRefreshingLiveScores) return
         val sport = _uiState.value.selectedSport
-        val activeLeague = prefs.settings.value.activeLeagueKeyFor(sport)
+        val activeLeague = sport?.let { prefs.settings.value.activeLeagueKeyFor(it) }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isRefreshingLiveScores = true)
             scannerRepository.refreshLiveScores(sport, activeLeague)
                 .onSuccess { count ->
                     _uiState.value = _uiState.value.copy(
                         isRefreshingLiveScores = false,
-                        statusBanner = "ESPN Live: $count matches synced (0 Odds API quota used)."
+                        statusBanner = "ESPN Live: $count utakmica sinkronizirano (0 Odds API kvote)."
                     )
                 }
                 .onFailure {
@@ -224,20 +395,31 @@ class ScannerViewModel(
         )
     }
 
+    fun dismissAllSportsQuotaDialog() {
+        _uiState.value = _uiState.value.copy(showAllSportsQuotaConfirm = false)
+    }
+
     /**
-     * Quota-guarded manual refresh respecting the selected TimeHorizonFilter + free ESPN live scores + Polymarket VWAP.
+     * Quota-guarded manual refresh respecting "Svi sportovi" (prompts before spending 5 API reqs),
+     * TimeHorizonFilter, free ESPN Live Scores, Polymarket VWAP, and Azuro Polygon feed.
      */
-    fun refreshCurrentView() {
+    fun refreshCurrentView(allSportsMode: String? = null) {
         if (_uiState.value.isRefreshing) return
         val state = _uiState.value
-        val activeLeague = prefs.settings.value.activeLeagueKeyFor(state.selectedSport)
-        val leagueLabel = state.selectedSport.leagues.firstOrNull { it.apiKey == activeLeague }?.shortLabel
-            ?: state.selectedSport.displayName
+
+        // Quota Guard: When "Svi sportovi" is selected and Odds API would be called, ask first!
+        val needsOddsApi = state.sourceFilter != SourceFilter.POLYMARKET && state.sourceFilter != SourceFilter.AZURO
+        if (state.selectedSport == null && needsOddsApi && allSportsMode == null) {
+            _uiState.value = state.copy(showAllSportsQuotaConfirm = true)
+            return
+        }
+
+        _uiState.value = state.copy(showAllSportsQuotaConfirm = false, isRefreshing = true, errorBanner = null, statusBanner = null)
 
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isRefreshing = true, errorBanner = null, statusBanner = null)
             val messages = mutableListOf<String>()
             val errors = mutableListOf<String>()
+            val activeLeague = state.selectedSport?.let { prefs.settings.value.activeLeagueKeyFor(it) }
 
             // Always sync free ESPN live scores (0 API quota!)
             scannerRepository.refreshLiveScores(state.selectedSport, activeLeague)
@@ -245,29 +427,59 @@ class ScannerViewModel(
                     if (liveCount > 0) messages.add("Live: $liveCount ESPN")
                 }
 
-            if (state.sourceFilter == SourceFilter.AZURO) {
-                scannerRepository.refreshAzuroMarkets(state.selectedSport)
-                    .onSuccess { count -> messages.add("Azuro Polygon: $count games") }
-                    .onFailure { errors.add(it.message ?: "Azuro feed unavailable.") }
-            } else {
-                if (state.sourceFilter != SourceFilter.SHARP_API) {
-                    scannerRepository.refreshPolymarketMarkets(includeAllCategories = state.includeAllPolymarketCategories || state.sourceFilter == SourceFilter.POLYMARKET)
-                        .onSuccess { count -> messages.add("Polymarket: $count") }
-                        .onFailure { errors.add("Polymarket: ${it.message}") }
-                }
+            // Refresh Azuro (0 Odds API quota!)
+            if (state.sourceFilter == SourceFilter.AZURO || state.sourceFilter == SourceFilter.ALL) {
+                scannerRepository.refreshAzuroMarkets(state.selectedSport, cachedMatches.value)
+                    .onSuccess { count ->
+                        if (count > 0 || state.sourceFilter == SourceFilter.AZURO) {
+                            messages.add("Azuro: $count")
+                        }
+                    }
+                    .onFailure {
+                        if (state.sourceFilter == SourceFilter.AZURO) errors.add(it.message ?: "Azuro feed nedostupan.")
+                    }
+            }
 
-                if (state.sourceFilter != SourceFilter.POLYMARKET) {
+            // Refresh Polymarket (0 Odds API quota!)
+            if (state.sourceFilter == SourceFilter.POLYMARKET || state.sourceFilter == SourceFilter.ALL) {
+                scannerRepository.refreshPolymarketMarkets(includeAllCategories = state.includeAllPolymarketCategories || state.sourceFilter == SourceFilter.POLYMARKET)
+                    .onSuccess { count -> messages.add("Polymarket: $count") }
+                    .onFailure { errors.add("Polymarket: ${it.message}") }
+            }
+
+            // Refresh The Odds API (Quota-Guarded!)
+            if (needsOddsApi && allSportsMode != "FREE_ONLY") {
+                val sportsToFetch: List<SportType> = when {
+                    state.selectedSport != null -> listOf(state.selectedSport)
+                    allSportsMode == "ALL_5" -> SportType.entries
+                    else -> listOf(SportType.FOOTBALL)
+                }
+                var totalMatches = 0
+                var totalClv = 0
+                for (sp in sportsToFetch) {
+                    val lgKey = prefs.settings.value.activeLeagueKeyFor(sp)
                     scannerRepository.refreshSportOdds(
-                        sport = state.selectedSport,
+                        sport = sp,
                         marketFilter = state.marketFilter,
-                        leagueKeyOverride = activeLeague,
+                        leagueKeyOverride = lgKey,
                         timeHorizon = state.timeHorizon
                     )
-                        .onSuccess { (count, clvUpdated) ->
-                            val clvSuffix = if (clvUpdated > 0) " · Auto-CLV $clvUpdated" else ""
-                            messages.add("$leagueLabel (${state.timeHorizon.label}): $count matches$clvSuffix")
+                        .onSuccess { (cnt, clv) ->
+                            totalMatches += cnt
+                            totalClv += clv
                         }
-                        .onFailure { errors.add(it.message ?: "Odds API refresh failed.") }
+                        .onFailure { err ->
+                            errors.add("${sp.shortCode}: ${err.message}")
+                        }
+                }
+                if (totalMatches > 0) {
+                    val clvSuffix = if (totalClv > 0) " · Auto-CLV $totalClv" else ""
+                    val scopeLabel = if (sportsToFetch.size > 1) "Svi sportovi" else sportsToFetch.first().shortCode
+                    messages.add("$scopeLabel (${state.timeHorizon.label}): $totalMatches parova$clvSuffix")
+                }
+                // Re-enrich Azuro bridge cards if Azuro API was geo-blocked
+                if (azuroFeedNotice.value != null) {
+                    scannerRepository.refreshAzuroMarkets(state.selectedSport, cachedMatches.value)
                 }
             }
 
@@ -288,21 +500,18 @@ class ScannerViewModel(
                     _uiState.value = _uiState.value.copy(
                         isRefreshing = false,
                         marketFilter = MarketFilter.PLAYER_PROPS_NICHE,
-                        statusBanner = "Loaded $count player prop markets for ${card.matchTitle} (1 API req)."
+                        statusBanner = "Učitano $count player prop tržišta za ${card.matchTitle} (1 API req)."
                     )
                 }
                 .onFailure {
                     _uiState.value = _uiState.value.copy(
                         isRefreshing = false,
-                        errorBanner = it.message ?: "Failed to load player props."
+                        errorBanner = it.message ?: "Neuspješno učitavanje player propsa."
                     )
                 }
         }
     }
 
-    /**
-     * Triggered by Android Share-to-BetterPlaceBet (ACTION_SEND image) from SuperSport, Favbet, Gallery, etc.
-     */
     fun handleSharedSlipUri(uri: Uri) {
         _uiState.value = _uiState.value.copy(pendingSharedImageUri = uri)
         scanBetSlipUri(uri)
@@ -323,7 +532,7 @@ class ScannerViewModel(
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isScanningOcr = false,
-                        ocrError = err.message ?: "Failed to scan slip image."
+                        ocrError = err.message ?: "Neuspješno skeniranje listića."
                     )
                 }
         }
@@ -378,9 +587,9 @@ class ScannerViewModel(
                     )
                 )
             }
-            val splitLabel = if (splitCount > 1) " ($splitCount split tickets)" else ""
+            val splitLabel = if (splitCount > 1) " ($splitCount split listića)" else ""
             _uiState.value = _uiState.value.copy(
-                statusBanner = "Logged €${String.format(Locale.US, "%.2f", stakeEur)}$splitLabel on $selection @ ${String.format(Locale.US, "%.2f", rawOdds)} (${venue.displayName})."
+                statusBanner = "Spremljeno €${String.format(Locale.US, "%.2f", stakeEur)}$splitLabel na $selection @ ${String.format(Locale.US, "%.2f", rawOdds)} (${venue.displayName})."
             )
         }
     }

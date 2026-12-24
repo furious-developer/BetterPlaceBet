@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.betterplacebet.data.local.SecurePreferencesManager
+import com.betterplacebet.data.remote.WalletConnectionState
+import com.betterplacebet.data.remote.Web3WalletConnector
 import com.betterplacebet.data.repository.AiRepository
 import com.betterplacebet.data.repository.BetRepository
 import com.betterplacebet.data.repository.WalletRepository
@@ -36,7 +38,8 @@ class WalletSettingsViewModel(
     private val walletRepository: WalletRepository,
     private val betRepository: BetRepository,
     private val aiRepository: AiRepository,
-    private val backgroundScheduler: BackgroundScannerScheduler
+    private val backgroundScheduler: BackgroundScannerScheduler,
+    private val walletConnector: Web3WalletConnector
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -44,6 +47,7 @@ class WalletSettingsViewModel(
 
     val settings: StateFlow<AppSettings> = prefs.settings
     val walletBalances: StateFlow<WalletBalances> = walletRepository.walletBalances
+    val walletConnection: StateFlow<WalletConnectionState> = walletConnector.state
     val quotaStatus: StateFlow<QuotaStatus> = prefs.quotaStatus
     val portfolioSummary: StateFlow<PortfolioSummary> = betRepository.observePortfolioSummary()
         .stateIn(
@@ -60,6 +64,7 @@ class WalletSettingsViewModel(
     fun savePublicAddresses(polygonAddr: String, solanaAddr: String) {
         walletRepository.updatePublicAddresses(polygonAddr, solanaAddr)
             .onSuccess {
+                walletConnector.refreshStateFromPrefs()
                 _uiState.value = _uiState.value.copy(
                     statusMessage = "Read-only public wallet addresses saved securely.",
                     errorMessage = null
@@ -71,6 +76,56 @@ class WalletSettingsViewModel(
                     statusMessage = null
                 )
             }
+    }
+
+    fun buildPhantomConnectUrl(): String = walletConnector.buildPhantomConnectUrl()
+
+    fun connectMetaMaskAddress(address: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncingWallets = true, errorMessage = null)
+            walletConnector.connectMetaMaskAddress(address)
+                .onSuccess { addr ->
+                    _uiState.value = _uiState.value.copy(
+                        isSyncingWallets = false,
+                        statusMessage = "MetaMask spojen: ${walletConnector.shortAddr(addr)} (Polygon USDT/USDC/POL sinkroniziran)."
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isSyncingWallets = false,
+                        errorMessage = err.message ?: "MetaMask spajanje nije uspjelo."
+                    )
+                }
+        }
+    }
+
+    fun connectPhantomAddressManual(address: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncingWallets = true, errorMessage = null)
+            walletConnector.connectPhantomAddressManual(address)
+                .onSuccess { addr ->
+                    _uiState.value = _uiState.value.copy(
+                        isSyncingWallets = false,
+                        statusMessage = "Phantom spojen: ${walletConnector.shortAddr(addr)} (Solana balans sinkroniziran)."
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isSyncingWallets = false,
+                        errorMessage = err.message ?: "Phantom spajanje nije uspjelo."
+                    )
+                }
+        }
+    }
+
+    fun disconnectMetaMask() {
+        walletConnector.disconnectMetaMask()
+        _uiState.value = _uiState.value.copy(statusMessage = "MetaMask odspojen.")
+    }
+
+    fun disconnectPhantom() {
+        walletConnector.disconnectPhantom()
+        _uiState.value = _uiState.value.copy(statusMessage = "Phantom odspojen.")
     }
 
     fun syncOnChainWallets() {

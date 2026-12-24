@@ -52,7 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.betterplacebet.data.local.SecurePreferencesManager
+import com.betterplacebet.data.remote.Web3WalletConnector
+import kotlinx.coroutines.launch
 import com.betterplacebet.ui.screens.assistant.AiAssistantScreen
 import com.betterplacebet.ui.screens.assistant.AiAssistantViewModel
 import com.betterplacebet.ui.screens.scanner.ScannerScreen
@@ -70,6 +73,7 @@ import org.koin.androidx.compose.koinViewModel
 class MainActivity : FragmentActivity() {
 
     private val prefs: SecurePreferencesManager by inject()
+    private val walletConnector: Web3WalletConnector by inject()
     private val sharedSlipImageFlow = MutableStateFlow<Uri?>(null)
     private val isUnlockedState = mutableStateOf(true)
     private val biometricErrorState = mutableStateOf<String?>(null)
@@ -149,7 +153,16 @@ class MainActivity : FragmentActivity() {
 
     @Suppress("DEPRECATION")
     private fun handleIncomingShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+        if (intent == null) return
+        // Handle Phantom mobile deep-link connect callback (betterplacebet://phantom-connect?...)
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "betterplacebet") {
+            val callbackUri = intent.data ?: return
+            lifecycleScope.launch {
+                walletConnector.handleDeepLinkCallback(callbackUri)
+            }
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
             val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {

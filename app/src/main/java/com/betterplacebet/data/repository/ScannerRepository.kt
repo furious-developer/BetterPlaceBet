@@ -67,15 +67,39 @@ class ScannerRepository(
     private val _azuroMarkets = MutableStateFlow<List<AzuroMarketCard>>(emptyList())
     val azuroMarkets: StateFlow<List<AzuroMarketCard>> = _azuroMarkets.asStateFlow()
 
-    suspend fun refreshAzuroMarkets(sport: SportType): Result<Int> {
+    private val _azuroFeedNotice = MutableStateFlow<String?>(null)
+    val azuroFeedNotice: StateFlow<String?> = _azuroFeedNotice.asStateFlow()
+
+    suspend fun refreshAzuroMarkets(
+        sport: SportType?,
+        fallbackCachedMatches: List<MatchOddsCard> = emptyList()
+    ): Result<Int> {
         val s = prefs.settings.value
         return azuroService.fetchActivePolygonGames(s.azuroApiBaseUrl, s.azuroFrontendUrl, sport)
-            .onSuccess { list ->
-                if (list.isNotEmpty()) {
-                    _azuroMarkets.value = (list + _azuroMarkets.value).distinctBy { it.gameId }
+            .map { resp ->
+                _azuroFeedNotice.value = resp.infoMessage
+                if (resp.games.isNotEmpty()) {
+                    _azuroMarkets.value = if (sport == null) {
+                        resp.games
+                    } else {
+                        (resp.games + _azuroMarkets.value).distinctBy { it.gameId }
+                    }
+                    resp.games.size
+                } else if (fallbackCachedMatches.isNotEmpty()) {
+                    val bridged = AzuroService.buildBridgeCardsFromCachedMatches(
+                        cachedMatches = fallbackCachedMatches,
+                        frontendBaseUrl = s.azuroFrontendUrl
+                    )
+                    _azuroMarkets.value = bridged
+                    bridged.size
+                } else {
+                    0
                 }
             }
-            .map { it.size }
+    }
+
+    suspend fun calculateAzuroSlipQuote(legs: List<com.betterplacebet.domain.model.AzuroSlipLeg>): com.betterplacebet.domain.model.AzuroSlipQuote {
+        return azuroService.calculateBetSlip(prefs.settings.value.azuroApiBaseUrl, legs)
     }
 
     private val sharpPriority = listOf(
@@ -109,12 +133,17 @@ class ScannerRepository(
     )
 
     fun observeCachedMatches(
-        sport: SportType,
+        sport: SportType?,
         marketFilter: MarketFilter
     ): Flow<List<MatchOddsCard>> {
         val isProp = marketFilter == MarketFilter.PLAYER_PROPS_NICHE
+        val eventsFlow = if (sport == null) {
+            database.eventDao().observeAllEventsByProp(isProp)
+        } else {
+            database.eventDao().observeEvents(sport.name, isProp)
+        }
         return combine(
-            database.eventDao().observeEvents(sport.name, isProp),
+            eventsFlow,
             database.polymarketDao().observeAll(),
             database.watchlistDao().observeAll(),
             _liveScores,
@@ -188,18 +217,25 @@ class ScannerRepository(
 
     /**
      * Free, zero-auth ESPN live scoreboard refresh (0 Odds API quota consumed!).
+     * Supports `sport == null` ("Svi sportovi") to sync live scores across all 5 sports for free!
      */
-    suspend fun refreshLiveScores(sport: SportType, leagueApiKey: String? = null): Result<Int> =
+    suspend fun refreshLiveScores(sport: SportType?, leagueApiKey: String? = null): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val activeKey = leagueApiKey ?: prefs.settings.value.activeLeagueKeyFor(sport)
-                val targetLeagues = if (sport == SportType.FOOTBALL) {
-                    // Fetch active league + top European leagues if browsing live football
-                    val primary = sport.leagues.firstOrNull { it.apiKey == activeKey }
-                    val others = sport.leagues.filter { it.apiKey != activeKey }.take(2)
-                    listOfNotNull(primary) + others
+                val targetLeagues = if (sport == null) {
+                    SportType.entries.mapNotNull { sp ->
+                        val activeKey = prefs.settings.value.activeLeagueKeyFor(sp)
+                        sp.leagues.firstOrNull { it.apiKey == activeKey } ?: sp.leagues.firstOrNull()
+                    }
                 } else {
-                    sport.leagues.filter { it.apiKey == activeKey }.ifEmpty { sport.leagues.take(1) }
+                    val activeKey = leagueApiKey ?: prefs.settings.value.activeLeagueKeyFor(sport)
+                    if (sport == SportType.FOOTBALL) {
+                        val primary = sport.leagues.firstOrNull { it.apiKey == activeKey }
+                        val others = sport.leagues.filter { it.apiKey != activeKey }.take(2)
+                        listOfNotNull(primary) + others
+                    } else {
+                        sport.leagues.filter { it.apiKey == activeKey }.ifEmpty { sport.leagues.take(1) }
+                    }
                 }
 
                 val collected = mutableListOf<LiveMatchInfo>()

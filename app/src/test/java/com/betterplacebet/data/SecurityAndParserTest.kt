@@ -1,9 +1,19 @@
 package com.betterplacebet.data
 
 import com.betterplacebet.data.local.SecurePreferencesManager
+import com.betterplacebet.data.remote.PhantomCryptoBox
 import com.betterplacebet.data.remote.ai.AiSlipOcrParser
+import com.betterplacebet.domain.math.TopPicksEngine
+import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.DevigMethod
+import com.betterplacebet.domain.model.MarketLine
+import com.betterplacebet.domain.model.MatchOddsCard
+import com.betterplacebet.domain.model.OutcomeOdds
+import com.betterplacebet.domain.model.SportType
 import kotlinx.serialization.json.Json
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,5 +85,59 @@ class SecurityAndParserTest {
         assertTrue(res.isMultiLegParlay)
         assertEquals(3, res.batchLegs.size)
         assertEquals(1.85, res.batchLegs[0].offeredRawOdds, 1e-6)
+    }
+
+    @Test
+    fun phantomCryptoBox_x25519AndXsalsa20Poly1305Roundtrip() {
+        val dappKp = PhantomCryptoBox.generateEphemeralKeyPair()
+        val phantomKp = PhantomCryptoBox.generateEphemeralKeyPair()
+
+        val secretDapp = PhantomCryptoBox.computeSharedSecret(phantomKp.publicKey, dappKp.secretKey)
+        val secretPhantom = PhantomCryptoBox.computeSharedSecret(dappKp.publicKey, phantomKp.secretKey)
+        assertArrayEquals(secretDapp, secretPhantom)
+
+        val nonce = ByteArray(24) { (it * 7 + 3).toByte() }
+        val payload = """{"public_key":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","session":"sess_123"}""".toByteArray()
+        val sealed = PhantomCryptoBox.seal(payload, nonce, secretPhantom)
+        val opened = PhantomCryptoBox.open(sealed, nonce, secretDapp)
+
+        assertNotNull(opened)
+        assertEquals(payload.decodeToString(), opened!!.decodeToString())
+
+        val b58 = PhantomCryptoBox.base58Encode(dappKp.publicKey)
+        assertArrayEquals(dappKp.publicKey, PhantomCryptoBox.base58Decode(b58))
+    }
+
+    @Test
+    fun topPicksEngine_ranksArbEvSteamAndCapsAt4DistinctMatches() {
+        val now = System.currentTimeMillis()
+        fun card(id: String, sport: SportType, title: String, out: OutcomeOdds, arb: Double? = null) = MatchOddsCard(
+            eventId = id,
+            sport = sport,
+            leagueName = sport.displayName,
+            homeTeam = title.substringBefore(" vs "),
+            awayTeam = title.substringAfter(" vs "),
+            commenceTimeEpochMs = now + 3600_000,
+            fetchedAtEpochMs = now,
+            isPropOrNiche = false,
+            sharpSourceName = "Pinnacle",
+            markets = listOf(MarketLine("h2h", "1X2", listOf(out), 2.5, DevigMethod.SHIN, 0.94)),
+            polymarketArbPercent = arb
+        )
+
+        val matches = listOf(
+            card("m1", SportType.FOOTBALL, "Arsenal vs Chelsea", OutcomeOdds("Arsenal", null, 2.00, "Pinnacle", 0.50, 2.00)),
+            card("m2", SportType.NBA, "Lakers vs Celtics", OutcomeOdds("Lakers", null, 1.90, "Pinnacle", 0.52, 1.92, previousSharpOdds = 2.18)),
+            card("m3", SportType.NHL, "Oilers vs Bruins", OutcomeOdds("Oilers", null, 2.10, "Pinnacle", 0.48, 2.08, bestSoftOdds = 2.28, bestSoftBookmaker = "Cloudbet")),
+            card("m4", SportType.TENNIS, "Alcaraz vs Sinner", OutcomeOdds("Alcaraz", null, 2.00, "Pinnacle", 0.50, 2.00, polymarketPrice = 0.45, polymarketDecimalOdds = 2.22), arb = 2.4),
+            card("m5", SportType.NFL, "Chiefs vs Bills", OutcomeOdds("Chiefs", null, 1.80, "Pinnacle", 0.55, 1.82))
+        )
+
+        val top4 = TopPicksEngine.selectTop4Picks(matches, AppSettings(), maxCount = 4)
+        assertEquals(4, top4.size)
+        assertEquals("ARB", top4[0].badgeType)
+        assertEquals("EV", top4[1].badgeType)
+        assertEquals("STEAM", top4[2].badgeType)
+        assertTrue(top4.all { it.reasonHr.isNotBlank() })
     }
 }

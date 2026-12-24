@@ -81,6 +81,7 @@ import com.betterplacebet.ui.components.TabularText
 import com.betterplacebet.ui.components.TerminalBadge
 import com.betterplacebet.ui.components.TerminalBanner
 import com.betterplacebet.ui.components.TerminalCard
+import com.betterplacebet.ui.components.WalletConnectBottomSheet
 import com.betterplacebet.ui.components.formatEur
 import com.betterplacebet.ui.theme.TerminalColors
 import java.text.SimpleDateFormat
@@ -98,10 +99,12 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val wallet by viewModel.walletBalances.collectAsState()
+    val walletConn by viewModel.walletConnection.collectAsState()
     val summary by viewModel.portfolioSummary.collectAsState()
     val quota by viewModel.quotaStatus.collectAsState()
 
     var activeSheet by remember { mutableStateOf(SettingsSheetType.NONE) }
+    var showWalletConnectSheet by remember { mutableStateOf(false) }
 
     var fiatInput by remember(wallet.fiatBankrollEur) { mutableStateOf(String.format(Locale.US, "%.2f", wallet.fiatBankrollEur)) }
     var polygonInput by remember(wallet.polygonAddress) { mutableStateOf(wallet.polygonAddress) }
@@ -187,6 +190,21 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
                     )
 
                     Spacer(Modifier.height(10.dp))
+                    // 1-Tap MetaMask & Phantom Connect Bar
+                    Button(
+                        onClick = { showWalletConnectSheet = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen, contentColor = Color(0xFF031910))
+                    ) {
+                        val connSummary = when {
+                            walletConn.metaMaskConnected && walletConn.phantomConnected -> "MetaMask & Phantom Connected ✓"
+                            walletConn.metaMaskConnected -> "MetaMask Connected · Connect Phantom"
+                            walletConn.phantomConnected -> "Phantom Connected · Connect MetaMask"
+                            else -> "Connect MetaMask / Phantom Wallet"
+                        }
+                        Text(connSummary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
                     // Web3 Deep Link Launcher Row 1: Polymarket / MetaMask / Phantom
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
@@ -383,6 +401,20 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
                 )
             }
         }
+    }
+
+    if (showWalletConnectSheet) {
+        WalletConnectBottomSheet(
+            connectionState = walletConn,
+            walletBalances = wallet,
+            azuroFrontendUrl = settings.azuroFrontendUrl,
+            onBuildPhantomConnectUrl = viewModel::buildPhantomConnectUrl,
+            onConnectMetaMaskAddress = viewModel::connectMetaMaskAddress,
+            onConnectPhantomManual = viewModel::connectPhantomAddressManual,
+            onDisconnectMetaMask = viewModel::disconnectMetaMask,
+            onDisconnectPhantom = viewModel::disconnectPhantom,
+            onDismiss = { showWalletConnectSheet = false }
+        )
     }
 
     // Focused Modal Sheets for each Hub Section

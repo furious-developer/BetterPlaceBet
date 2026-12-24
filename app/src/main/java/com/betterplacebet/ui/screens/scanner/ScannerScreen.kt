@@ -17,22 +17,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.betterplacebet.domain.math.CroatianTaxEngine
+import com.betterplacebet.domain.math.TopPicksEngine
 import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.AzuroMarketCard
+import com.betterplacebet.domain.model.AzuroSlipLeg
 import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.LiveMatchInfo
@@ -80,6 +92,8 @@ import com.betterplacebet.domain.model.PolymarketEventCard
 import com.betterplacebet.domain.model.SourceFilter
 import com.betterplacebet.domain.model.SportType
 import com.betterplacebet.domain.model.TimeHorizonFilter
+import com.betterplacebet.domain.model.TopRecommendedPick
+import com.betterplacebet.ui.components.AzuroBetSlipBottomSheet
 import com.betterplacebet.ui.components.CalculatorsDialog
 import com.betterplacebet.ui.components.DerivedMarketsAndMatrixSheet
 import com.betterplacebet.ui.components.EvPercentBadge
@@ -95,6 +109,7 @@ import com.betterplacebet.ui.components.TerminalCard
 import com.betterplacebet.ui.components.TradeTicketBottomSheet
 import com.betterplacebet.ui.components.TradeTicketPrefill
 import com.betterplacebet.ui.components.VenueChip
+import com.betterplacebet.ui.components.WalletConnectBottomSheet
 import com.betterplacebet.ui.components.formatOdds
 import com.betterplacebet.ui.theme.TerminalColors
 import java.text.SimpleDateFormat
@@ -112,10 +127,13 @@ fun ScannerScreen(
     val settings by viewModel.settings.collectAsState()
     val quota by viewModel.quotaStatus.collectAsState()
     val wallet by viewModel.walletBalances.collectAsState()
+    val walletConn by viewModel.walletConnection.collectAsState()
     val openExposureEur by viewModel.openExposureEur.collectAsState()
     val tiltGuard by viewModel.tiltGuardStatus.collectAsState()
     val matches by viewModel.cachedMatches.collectAsState()
     val polyEvents by viewModel.cachedPolymarket.collectAsState()
+    val azuroMarkets by viewModel.azuroMarkets.collectAsState()
+    val azuroNotice by viewModel.azuroFeedNotice.collectAsState()
     val liveScoreboard by viewModel.liveScoreboard.collectAsState()
     val activeLiveTape by viewModel.activeLiveTape.collectAsState()
 
@@ -127,11 +145,14 @@ fun ScannerScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var showLeaguePickerSheet by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+    var showWalletConnectSheet by remember { mutableStateOf(false) }
+    var showAzuroSlipSheet by remember { mutableStateOf(false) }
+    var expandTop4Picks by remember { mutableStateOf(true) }
 
     LaunchedEffect(uiState.pendingSharedImageUri) {
         uiState.pendingSharedImageUri?.let { uri ->
             activeTicket = TradeTicketPrefill(
-                sport = uiState.selectedSport,
+                sport = uiState.selectedSport ?: SportType.FOOTBALL,
                 defaultVenue = uiState.previewVenue,
                 initialImageUri = uri
             )
@@ -154,6 +175,7 @@ fun ScannerScreen(
             val searchOk = q.isBlank() ||
                 card.matchTitle.lowercase().contains(q) ||
                 card.leagueName.lowercase().contains(q) ||
+                card.sport.displayName.lowercase().contains(q) ||
                 card.markets.any { m -> m.outcomes.any { it.name.lowercase().contains(q) } }
             val edgeOk = !uiState.onlyEdgeSignals || card.hasEdgeSignal
             val watchOk = !uiState.onlyWatchlist || card.isPinned
@@ -161,14 +183,30 @@ fun ScannerScreen(
         }
     }
 
+    // Top 4 Recommended Bets ranked quantitatively from active feed
+    val top4Picks = remember(filteredMatches, settings) {
+        TopPicksEngine.selectTop4Picks(filteredMatches, settings, maxCount = 4)
+    }
+
     val filteredPoly = remember(polyEvents, uiState.selectedSport, uiState.sourceFilter, uiState.searchQuery) {
         val q = uiState.searchQuery.trim().lowercase()
+        val sp = uiState.selectedSport
         if (q.isNotBlank()) {
             polyEvents.filter { it.title.lowercase().contains(q) || it.question.lowercase().contains(q) }
-        } else if (uiState.sourceFilter == SourceFilter.POLYMARKET) {
+        } else if (sp == null || uiState.sourceFilter == SourceFilter.POLYMARKET) {
             polyEvents
         } else {
-            polyEvents.filter { it.sportGuess == uiState.selectedSport }
+            polyEvents.filter { it.sportGuess == sp }
+        }
+    }
+
+    val filteredAzuro = remember(azuroMarkets, uiState.selectedSport, uiState.searchQuery) {
+        val q = uiState.searchQuery.trim().lowercase()
+        val sp = uiState.selectedSport
+        azuroMarkets.filter { game ->
+            val spOk = sp == null || game.sportGuess == null || game.sportGuess == sp
+            val qOk = q.isBlank() || game.title.lowercase().contains(q) || game.league.lowercase().contains(q)
+            spOk && qOk
         }
     }
 
@@ -183,34 +221,62 @@ fun ScannerScreen(
         }
     }
 
-    val activeLeagueKey = settings.activeLeagueKeyFor(uiState.selectedSport)
-    val activeLeagueShort = uiState.selectedSport.leagues.firstOrNull { it.apiKey == activeLeagueKey }?.shortLabel
-        ?: uiState.selectedSport.shortCode
-    val activeLeagueFull = uiState.selectedSport.leagues.firstOrNull { it.apiKey == activeLeagueKey }?.displayName
-        ?: uiState.selectedSport.displayName
-
-    val selectorPillLabel = when (uiState.sourceFilter) {
-        SourceFilter.POLYMARKET -> "Polymarket"
-        SourceFilter.AZURO -> "Azuro · ${uiState.selectedSport.shortCode}"
-        else -> "${uiState.selectedSport.displayName} · $activeLeagueShort"
+    val selectedSport = uiState.selectedSport
+    val activeLeagueFull = if (selectedSport == null) {
+        "Svi sportovi"
+    } else {
+        val activeKey = settings.activeLeagueKeyFor(selectedSport)
+        selectedSport.leagues.firstOrNull { it.apiKey == activeKey }?.displayName ?: selectedSport.displayName
     }
+    val selectorPillLabel = when (selectedSport) {
+        null -> "Svi sportovi"
+        else -> {
+            val activeKey = settings.activeLeagueKeyFor(selectedSport)
+            val short = selectedSport.leagues.firstOrNull { it.apiKey == activeKey }?.shortLabel ?: selectedSport.shortCode
+            "${selectedSport.displayName} · $short"
+        }
+    }
+
+    val selectedLegIds = remember(uiState.azuroSlipLegs) { uiState.azuroSlipLegs.map { it.id }.toSet() }
+    val slipCombinedOdds = uiState.azuroSlipQuote?.combinedOdds
+        ?: uiState.azuroSlipLegs.fold(1.0) { acc, l -> acc * l.decimalOdds }
 
     Scaffold(
         containerColor = TerminalColors.Bg,
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    activeTicket = TradeTicketPrefill(
-                        sport = uiState.selectedSport,
-                        defaultVenue = uiState.previewVenue
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (uiState.azuroSlipLegs.isNotEmpty()) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showAzuroSlipSheet = true
+                        },
+                        containerColor = TerminalColors.SharpCyan,
+                        contentColor = Color(0xFF031520),
+                        icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = "Azuro Listić", modifier = Modifier.size(18.dp)) },
+                        text = {
+                            Text(
+                                "Azuro Listić (${uiState.azuroSlipLegs.size}) · ${formatOdds(slipCombinedOdds)}",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
+                            )
+                        }
                     )
-                },
-                containerColor = TerminalColors.EvGreen,
-                contentColor = Color(0xFF031910),
-                icon = { Icon(Icons.Default.CameraAlt, contentDescription = "Scan Slip", modifier = Modifier.size(18.dp)) },
-                text = { Text("Scan / Check", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) }
-            )
+                }
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        activeTicket = TradeTicketPrefill(
+                            sport = uiState.selectedSport ?: SportType.FOOTBALL,
+                            defaultVenue = uiState.previewVenue
+                        )
+                    },
+                    containerColor = TerminalColors.EvGreen,
+                    contentColor = Color(0xFF031910),
+                    icon = { Icon(Icons.Default.CameraAlt, contentDescription = "Scan Slip", modifier = Modifier.size(18.dp)) },
+                    text = { Text("Scan / Check", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) }
+                )
+            }
         }
     ) { innerPad ->
         Column(
@@ -218,7 +284,7 @@ fun ScannerScreen(
                 .fillMaxSize()
                 .padding(bottom = innerPad.calculateBottomPadding())
         ) {
-            // ROW 1: Ultra-Clean Minimalist Header
+            // ROW 1: Minimalist Header + Live Wallet Connect Chip + Icons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -227,10 +293,10 @@ fun ScannerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         text = "BetterPlaceBet",
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.4).sp,
                         color = TerminalColors.TextPrimary
@@ -238,24 +304,58 @@ fun ScannerScreen(
                     QuotaPill(quota)
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(34.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // 1-Tap MetaMask / Phantom Connect Chip
+                    val anyWalletConnected = walletConn.metaMaskConnected || walletConn.phantomConnected
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (anyWalletConnected) TerminalColors.EvGreenBg else TerminalColors.SurfaceElevated)
+                            .border(
+                                0.75.dp,
+                                if (anyWalletConnected) TerminalColors.EvGreen.copy(alpha = 0.65f) else TerminalColors.Border,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable { showWalletConnectSheet = true }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.AccountBalanceWallet,
+                            contentDescription = "Connect Wallet",
+                            tint = if (anyWalletConnected) TerminalColors.EvGreenBright else TerminalColors.MarginalAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = when {
+                                walletConn.metaMaskConnected -> "MM"
+                                walletConn.phantomConnected -> "PH"
+                                else -> "Connect"
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (anyWalletConnected) TerminalColors.EvGreenBright else TerminalColors.TextPrimary
+                        )
+                    }
+
+                    IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Default.Search,
                             contentDescription = "Search",
                             tint = if (showSearchBar || uiState.searchQuery.isNotBlank()) TerminalColors.SharpCyan else TerminalColors.TextSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = { calcInitialTab = 0; calcInitialParlayLegs = null; showCalculators = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Calculate, contentDescription = "Calculators", tint = TerminalColors.TextSecondary, modifier = Modifier.size(19.dp))
+                    IconButton(onClick = { calcInitialTab = 0; calcInitialParlayLegs = null; showCalculators = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Calculate, contentDescription = "Calculators", tint = TerminalColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = { showFilterSheet = true }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { showFilterSheet = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Default.Tune,
                             contentDescription = "Filters & Devig",
                             tint = if (uiState.onlyEdgeSignals) TerminalColors.EvGreen else TerminalColors.TextSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(
@@ -264,27 +364,26 @@ fun ScannerScreen(
                             viewModel.refreshCurrentView()
                         },
                         enabled = !uiState.isRefreshing,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         if (uiState.isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = TerminalColors.EvGreen)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TerminalColors.EvGreen)
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TerminalColors.EvGreen, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TerminalColors.EvGreen, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
             }
 
-            // ROW 2: Unified Control Strip (Sport/League Selector Pill + Segmented Time Bar + Watchlist Star)
+            // ROW 2: Unified Control Strip (Sport/League Dropdown + Time Bar + Watchlist Star)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(TerminalColors.Surface)
-                    .padding(start = 14.dp, end = 14.dp, bottom = 9.dp),
+                    .padding(start = 14.dp, end = 14.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Unified Sport & League Selector Pill
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
@@ -305,7 +404,6 @@ fun ScannerScreen(
                     Icon(Icons.Default.KeyboardArrowDown, null, modifier = Modifier.size(15.dp), tint = TerminalColors.SharpCyan)
                 }
 
-                // Compact Segmented Time Bar (LIVE · 24h · 3d · 7d)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -352,7 +450,6 @@ fun ScannerScreen(
                     }
                 }
 
-                // Compact Watchlist Star Filter
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -369,6 +466,50 @@ fun ScannerScreen(
                     )
                 }
             }
+
+            // Compact Venue Strip (1-Tap access to All / Sharp / Polymarket / Azuro Ponuda!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TerminalColors.Surface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SourceFilter.entries.forEach { sf ->
+                    val sel = uiState.sourceFilter == sf
+                    val isAzuro = sf == SourceFilter.AZURO
+                    val accent = when {
+                        sel && isAzuro -> TerminalColors.EvGreenBright
+                        sel -> TerminalColors.SharpCyan
+                        else -> TerminalColors.TextSecondary
+                    }
+                    val bg = when {
+                        sel && isAzuro -> TerminalColors.EvGreenBg
+                        sel -> TerminalColors.SharpCyanBg
+                        else -> TerminalColors.SurfaceElevated
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(bg)
+                            .border(0.7.dp, if (sel) accent.copy(alpha = 0.65f) else TerminalColors.BorderSubtle, RoundedCornerShape(7.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectSourceFilter(sf)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isAzuro) "⚡ Azuro Ponuda" else sf.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = accent
+                        )
+                    }
+                }
+            }
             HorizontalDivider(thickness = 0.6.dp, color = TerminalColors.Divider)
 
             // Expandable Search Input
@@ -376,7 +517,7 @@ fun ScannerScreen(
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
-                    placeholder = { Text("Search team, player, league or Polymarket...", fontSize = 12.sp) },
+                    placeholder = { Text("Pretraži tim, ligu, igrača, Azuro ili Polymarket...", fontSize = 12.sp) },
                     leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(17.dp), tint = TerminalColors.TextSecondary) },
                     trailingIcon = {
                         if (uiState.searchQuery.isNotBlank()) {
@@ -402,16 +543,169 @@ fun ScannerScreen(
             // Main Feed
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 88.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // TOP 4 PREPORUČENA PARA — Directly below filters on the Main Screen!
+                if (top4Picks.isNotEmpty()) {
+                    item(key = "top4_picks_section") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expandTop4Picks = !expandTop4Picks },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.LocalFireDepartment, null, tint = TerminalColors.EvGreenBright, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "TOP ${top4Picks.size} PREPORUČENA PARA",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.7.sp,
+                                        color = TerminalColors.EvGreenBright
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = if (expandTop4Picks) "Sakrij" else "Prikaži",
+                                        fontSize = 10.sp,
+                                        color = TerminalColors.TextSecondary
+                                    )
+                                    Icon(
+                                        if (expandTop4Picks) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                        null,
+                                        tint = TerminalColors.TextSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            if (expandTop4Picks) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    contentPadding = PaddingValues(end = 4.dp)
+                                ) {
+                                    items(top4Picks, key = { "top_${it.eventId}" }) { pick ->
+                                        val pickLegId = "top_${pick.eventId}_${pick.recommendedSelection}"
+                                        val isInSlip = pickLegId in selectedLegIds
+                                        TopPickCard(
+                                            pick = pick,
+                                            isInAzuroSlip = isInSlip,
+                                            onOpenTradeTicket = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeTicket = TradeTicketPrefill(
+                                                    matchName = pick.matchTitle,
+                                                    sport = pick.sport,
+                                                    market = pick.marketLabel,
+                                                    selection = pick.recommendedSelection,
+                                                    sharpFairOdds = pick.fairDecimalOdds,
+                                                    suggestedOfferedOdds = pick.referenceOdds,
+                                                    defaultVenue = uiState.previewVenue,
+                                                    consensusConfidence = pick.confidencePercent / 100.0
+                                                )
+                                            },
+                                            onToggleAzuroSlip = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.toggleAzuroSlipLeg(
+                                                    AzuroSlipLeg(
+                                                        id = pickLegId,
+                                                        gameId = pick.eventId,
+                                                        conditionId = "bridge_${pick.eventId}",
+                                                        outcomeId = pick.recommendedSelection,
+                                                        matchTitle = pick.matchTitle,
+                                                        sport = pick.sport,
+                                                        marketLabel = pick.marketLabel,
+                                                        selectionLabel = pick.recommendedSelection,
+                                                        decimalOdds = pick.referenceOdds,
+                                                        sharpFairOdds = pick.fairDecimalOdds
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Shimmer skeleton when loading into an empty feed
-                if (uiState.isRefreshing && filteredMatches.isEmpty() && filteredPoly.isEmpty()) {
+                if (uiState.isRefreshing && filteredMatches.isEmpty() && filteredPoly.isEmpty() && filteredAzuro.isEmpty()) {
                     items(3) { SkeletonMatchCard() }
                 }
 
                 val showSharp = uiState.sourceFilter != SourceFilter.POLYMARKET && uiState.sourceFilter != SourceFilter.AZURO
                 val showPoly = uiState.sourceFilter == SourceFilter.ALL || uiState.sourceFilter == SourceFilter.POLYMARKET
+                val showAzuro = uiState.sourceFilter == SourceFilter.AZURO ||
+                    (uiState.sourceFilter == SourceFilter.ALL && filteredAzuro.isNotEmpty())
+
+                // AZURO PONUDA BETOVA (Interactive Bet Slip Selection + MetaMask/Phantom Ready)
+                if (showAzuro) {
+                    item(key = "azuro_section_header") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "⚡ AZURO POLYGON PONUDA (${filteredAzuro.size}) · 0% POREZ",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp,
+                                color = TerminalColors.EvGreen
+                            )
+                            Text(
+                                text = if (uiState.azuroSlipLegs.isNotEmpty()) "Listić (${uiState.azuroSlipLegs.size}) →" else "Osvježi Azuro",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TerminalColors.SharpCyan,
+                                modifier = Modifier.clickable {
+                                    if (uiState.azuroSlipLegs.isNotEmpty()) showAzuroSlipSheet = true
+                                    else viewModel.refreshAzuroOnly()
+                                }
+                            )
+                        }
+                    }
+                    if (!azuroNotice.isNullOrBlank() && uiState.sourceFilter == SourceFilter.AZURO) {
+                        item(key = "azuro_notice") {
+                            TerminalCard(containerColor = TerminalColors.SurfaceElevated, borderColor = TerminalColors.MarginalAmber.copy(alpha = 0.5f)) {
+                                Text(azuroNotice!!, fontSize = 11.sp, color = TerminalColors.MarginalAmber)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { showWalletConnectSheet = true }, modifier = Modifier.weight(1f)) {
+                                        Text("Connect MetaMask / Phantom", fontSize = 11.sp, color = TerminalColors.EvGreen)
+                                    }
+                                    OutlinedButton(onClick = { viewModel.refreshAzuroOnly() }, modifier = Modifier.weight(1f)) {
+                                        Text("Pokušaj ponovo", fontSize = 11.sp, color = TerminalColors.SharpCyan)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(filteredAzuro, key = { "azuro_${it.gameId}" }) { game ->
+                        AzuroOfferCard(
+                            game = game,
+                            selectedLegIds = selectedLegIds,
+                            onToggleOutcome = { out ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val legId = "${game.gameId}_${out.conditionId}_${out.outcomeId}"
+                                viewModel.toggleAzuroSlipLeg(
+                                    AzuroSlipLeg(
+                                        id = legId,
+                                        gameId = game.gameId,
+                                        conditionId = out.conditionId,
+                                        outcomeId = out.outcomeId,
+                                        matchTitle = game.title,
+                                        sport = game.sportGuess ?: uiState.selectedSport ?: SportType.FOOTBALL,
+                                        marketLabel = out.marketLabel,
+                                        selectionLabel = out.label,
+                                        decimalOdds = out.decimalOdds,
+                                        sharpFairOdds = out.sharpFairOdds,
+                                        dappUrl = game.dappUrl
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
 
                 // Free ESPN Live Scoreboard Cards
                 if (uiState.timeHorizon == TimeHorizonFilter.LIVE && standaloneLiveGames.isNotEmpty()) {
@@ -433,7 +727,7 @@ fun ScannerScreen(
                             onOpenCenter = {
                                 val syntheticCard = MatchOddsCard(
                                     eventId = "espn_${lv.espnEventId}",
-                                    sport = uiState.selectedSport,
+                                    sport = uiState.selectedSport ?: SportType.FOOTBALL,
                                     leagueName = lv.leagueLabel,
                                     homeTeam = lv.homeTeam,
                                     awayTeam = lv.awayTeam,
@@ -470,6 +764,7 @@ fun ScannerScreen(
                     items(filteredMatches, key = { it.eventId }) { card ->
                         InstitutionalOrderbookCard(
                             card = card,
+                            showSportTag = uiState.selectedSport == null,
                             previewVenue = uiState.previewVenue,
                             settings = settings,
                             onTogglePin = {
@@ -517,7 +812,7 @@ fun ScannerScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeTicket = TradeTicketPrefill(
                                     matchName = poly.title,
-                                    sport = poly.sportGuess ?: uiState.selectedSport,
+                                    sport = poly.sportGuess ?: uiState.selectedSport ?: SportType.FOOTBALL,
                                     market = "Polymarket CLOB",
                                     selection = label,
                                     sharpFairOdds = odds,
@@ -529,16 +824,24 @@ fun ScannerScreen(
                     }
                 }
 
-                if (!uiState.isRefreshing && (!showSharp || filteredMatches.isEmpty()) && (!showPoly || filteredPoly.isEmpty()) && standaloneLiveGames.isEmpty()) {
+                if (!uiState.isRefreshing &&
+                    (!showSharp || filteredMatches.isEmpty()) &&
+                    (!showPoly || filteredPoly.isEmpty()) &&
+                    (!showAzuro || filteredAzuro.isEmpty()) &&
+                    standaloneLiveGames.isEmpty()
+                ) {
                     item {
                         EmptyTerminalFeedCard(
                             leagueName = activeLeagueFull,
                             timeHorizonLabel = uiState.timeHorizon.label,
                             hasOddsApiKey = settings.oddsApiKey.isNotBlank(),
-                            onRefresh = viewModel::refreshCurrentView,
+                            onRefresh = { viewModel.refreshCurrentView() },
                             onSyncLiveOnly = viewModel::refreshLiveScoresOnly,
                             onOpenTradeTicket = {
-                                activeTicket = TradeTicketPrefill(sport = uiState.selectedSport, defaultVenue = uiState.previewVenue)
+                                activeTicket = TradeTicketPrefill(
+                                    sport = uiState.selectedSport ?: SportType.FOOTBALL,
+                                    defaultVenue = uiState.previewVenue
+                                )
                             },
                             onOpenCalculators = { calcInitialTab = 0; showCalculators = true }
                         )
@@ -548,7 +851,41 @@ fun ScannerScreen(
         }
     }
 
-    // Unified Sport, League & Source Picker Bottom Sheet
+    // Quota Guard Confirmation Dialog for "Svi sportovi" Refresh
+    if (uiState.showAllSportsQuotaConfirm) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAllSportsQuotaDialog,
+            containerColor = TerminalColors.Surface,
+            title = { Text("Svi sportovi · Quota Guard", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text(
+                    "Odabrao si 'Svi sportovi'. Osvježavanje svih 5 sportova na The Odds API troši 5 zahtjeva iz mjesečne kvote (preostalo: ${quota.remaining ?: "?"}/500). Besplatni izvori (ESPN Live, Polymarket i Azuro) troše 0 zahtjeva.",
+                    fontSize = 12.sp,
+                    color = TerminalColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.refreshCurrentView(allSportsMode = "ALL_5") },
+                    colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen, contentColor = Color(0xFF031910))
+                ) {
+                    Text("Osvježi svih 5 (5 req)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { viewModel.refreshCurrentView(allSportsMode = "FREE_ONLY") }) {
+                        Text("Samo besplatno (0 req)", fontSize = 11.sp, color = TerminalColors.SharpCyan)
+                    }
+                    TextButton(onClick = viewModel::dismissAllSportsQuotaDialog) {
+                        Text("Odustani", fontSize = 11.sp, color = TerminalColors.TextMuted)
+                    }
+                }
+            }
+        )
+    }
+
+    // Unified Sport, League & Source Picker Bottom Sheet (Includes "Svi sportovi"!)
     if (showLeaguePickerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showLeaguePickerSheet = false },
@@ -563,9 +900,25 @@ fun ScannerScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SectionHeader("SELECT SPORT & LEAGUE", "Manual refresh fetches ONLY your chosen league to protect API quota")
+                SectionHeader("ODABERI SPORT & LIGU", "Odaberi 'Svi sportovi' za kombinirani pregled ili jednu ligu za maksimalnu štednju kvote")
 
-                Text("Venue Feed", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                // Prominent "Svi sportovi" Option!
+                FilterChip(
+                    selected = uiState.selectedSport == null,
+                    onClick = {
+                        viewModel.selectSport(null)
+                        showLeaguePickerSheet = false
+                    },
+                    label = {
+                        Text(
+                            "🌐 Svi sportovi (Nogomet · NBA · NHL · NFL · Tenis)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                )
+
+                Text("Izvor ponude", fontSize = 11.sp, color = TerminalColors.TextSecondary)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SourceFilter.entries.forEach { sf ->
                         FilterChip(
@@ -600,6 +953,39 @@ fun ScannerScreen(
                 }
             }
         }
+    }
+
+    if (showWalletConnectSheet) {
+        WalletConnectBottomSheet(
+            connectionState = walletConn,
+            walletBalances = wallet,
+            azuroFrontendUrl = settings.azuroFrontendUrl,
+            onBuildPhantomConnectUrl = viewModel::buildPhantomConnectUrl,
+            onConnectMetaMaskAddress = viewModel::connectMetaMaskAddress,
+            onConnectPhantomManual = viewModel::connectPhantomAddressManual,
+            onDisconnectMetaMask = viewModel::disconnectMetaMask,
+            onDisconnectPhantom = viewModel::disconnectPhantom,
+            onDismiss = { showWalletConnectSheet = false }
+        )
+    }
+
+    if (showAzuroSlipSheet) {
+        AzuroBetSlipBottomSheet(
+            legs = uiState.azuroSlipLegs,
+            quote = uiState.azuroSlipQuote,
+            isQuoting = uiState.isQuotingAzuroSlip,
+            walletConnection = walletConn,
+            walletBalances = wallet,
+            azuroFrontendUrl = settings.azuroFrontendUrl,
+            onRemoveLeg = viewModel::removeAzuroSlipLeg,
+            onClearSlip = viewModel::clearAzuroSlip,
+            onOpenWalletConnect = {
+                showAzuroSlipSheet = false
+                showWalletConnectSheet = true
+            },
+            onLogSlipToTracker = viewModel::logAzuroSlipToTracker,
+            onDismiss = { showAzuroSlipSheet = false }
+        )
     }
 
     activeTicket?.let { prefill ->
@@ -723,8 +1109,186 @@ fun ScannerScreen(
 }
 
 @Composable
+private fun TopPickCard(
+    pick: TopRecommendedPick,
+    isInAzuroSlip: Boolean,
+    onOpenTradeTicket: () -> Unit,
+    onToggleAzuroSlip: () -> Unit
+) {
+    val badgeColors = when (pick.badgeType) {
+        "ARB", "EV" -> TerminalColors.EvGreenBright to TerminalColors.EvGreenBg
+        "STEAM" -> TerminalColors.SteamPurple to TerminalColors.SteamPurpleBg
+        else -> TerminalColors.SharpCyan to TerminalColors.SharpCyanBg
+    }
+
+    Column(
+        modifier = Modifier
+            .width(292.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        if (pick.badgeType == "ARB" || pick.badgeType == "EV") TerminalColors.HeroGlowTop else TerminalColors.HeroGlowCyan,
+                        TerminalColors.Surface
+                    )
+                )
+            )
+            .border(0.85.dp, badgeColors.first.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("#${pick.rank}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = badgeColors.first)
+                Text(pick.sport.shortCode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextSecondary)
+                Text("·", color = TerminalColors.TextMuted)
+                Text(pick.leagueName, fontSize = 10.sp, color = TerminalColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TerminalBadge(pick.badgeLabel, badgeColors.first, badgeColors.second)
+        }
+
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = pick.matchTitle,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = TerminalColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(3.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "TIP: ${pick.recommendedSelection}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TerminalColors.EvGreenBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TabularText(
+                text = "Fair ${formatOdds(pick.fairDecimalOdds)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = TerminalColors.SharpCyan
+            )
+        }
+
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = pick.reasonHr,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = TerminalColors.TextSecondary,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+                onClick = onOpenTradeTicket,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text("EV / Kelly", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
+            }
+            Button(
+                onClick = onToggleAzuroSlip,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isInAzuroSlip) TerminalColors.SharpCyan else TerminalColors.EvGreen,
+                    contentColor = Color(0xFF031910)
+                )
+            ) {
+                Icon(if (isInAzuroSlip) Icons.Default.Check else Icons.Default.Add, null, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(if (isInAzuroSlip) "Na listiću" else "Azuro listić", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AzuroOfferCard(
+    game: AzuroMarketCard,
+    selectedLegIds: Set<String>,
+    onToggleOutcome: (com.betterplacebet.domain.model.AzuroOutcome) -> Unit
+) {
+    val kickoffStr = remember(game.startsAtEpochMs) {
+        SimpleDateFormat("dd MMM · HH:mm", Locale.US).format(Date(game.startsAtEpochMs))
+    }
+
+    TerminalCard(
+        borderColor = if (game.isLiveAzuroFeed) TerminalColors.EvGreen.copy(alpha = 0.55f) else TerminalColors.Border
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (game.isLiveAzuroFeed) "⚡ AZURO LIVE" else "⚡ BOOKMAKER.XYZ",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TerminalColors.EvGreen
+                )
+                Text("·", color = TerminalColors.TextMuted)
+                Text(game.league, fontSize = 10.sp, color = TerminalColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(kickoffStr, fontSize = 10.sp, color = TerminalColors.TextMuted)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(game.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextPrimary)
+        Text(game.sourceNote, fontSize = 10.sp, color = TerminalColors.TextMuted)
+        Spacer(Modifier.height(8.dp))
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            game.outcomes.take(3).forEach { out ->
+                val legId = "${game.gameId}_${out.conditionId}_${out.outcomeId}"
+                val isSelected = legId in selectedLegIds
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) TerminalColors.EvGreenBg else TerminalColors.SurfaceElevated)
+                        .border(
+                            if (isSelected) 1.2.dp else 0.8.dp,
+                            if (isSelected) TerminalColors.EvGreenBright else TerminalColors.BorderSubtle,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onToggleOutcome(out) }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        out.label,
+                        fontSize = 10.sp,
+                        color = if (isSelected) TerminalColors.EvGreenBright else TerminalColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    TabularText(
+                        text = formatOdds(out.decimalOdds),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isSelected) TerminalColors.EvGreenBright else TerminalColors.TextPrimary
+                    )
+                    Text(
+                        text = if (isSelected) "✓ Na listiću" else "+ Listić",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelected) TerminalColors.EvGreenBright else TerminalColors.SharpCyan
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun InstitutionalOrderbookCard(
     card: MatchOddsCard,
+    showSportTag: Boolean,
     previewVenue: BookmakerVenue,
     settings: AppSettings,
     onTogglePin: () -> Unit,
@@ -763,6 +1327,9 @@ private fun InstitutionalOrderbookCard(
         // Calm, High-Contrast Header
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (showSportTag) {
+                    Text(card.sport.shortCode, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
+                }
                 if (liveInfo != null && liveInfo.isLive) {
                     Text("● ${liveInfo.statusClock}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.NegRed)
                 } else {
@@ -887,7 +1454,7 @@ private fun InstitutionalOrderbookCard(
                 }
             }
 
-            // Signal-only pill row (shown ONLY when real steam, +EV soft book, or Polymarket match exists)
+            // Signal-only pill row
             val signals = market.outcomes.filter {
                 it.isSteamMove ||
                     (it.bestSoftOdds != null && (it.fairProbability * it.bestSoftOdds - 1.0) > 0.015) ||
@@ -912,7 +1479,7 @@ private fun InstitutionalOrderbookCard(
             }
         }
 
-        // Clean Ghost Action Strip (calm, institutional)
+        // Clean Ghost Action Strip
         HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 6.dp), thickness = 0.6.dp, color = TerminalColors.Divider)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1062,9 +1629,9 @@ private fun EmptyTerminalFeedCard(
         Spacer(Modifier.height(5.dp))
         Text(
             text = if (hasOddsApiKey) {
-                "Quota Guard active — tap Refresh to fetch $leagueName odds + free ESPN live scores & Polymarket VWAP."
+                "Quota Guard aktivan — klikni Refresh za dohvat $leagueName kvota + besplatni ESPN Live, Polymarket i Azuro."
             } else {
-                "Tap Refresh for free Polymarket & ESPN live feeds, or add your Odds API key in Wallet → API & AI Engine."
+                "Klikni Refresh za besplatne Polymarket, Azuro i ESPN Live izvore ili unesi Odds API ključ u Walletu."
             },
             fontSize = 12.sp,
             color = TerminalColors.TextSecondary
@@ -1074,7 +1641,7 @@ private fun EmptyTerminalFeedCard(
             Button(
                 onClick = onRefresh,
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen)
+                colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen, contentColor = Color(0xFF031910))
             ) {
                 Icon(Icons.Default.Refresh, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))

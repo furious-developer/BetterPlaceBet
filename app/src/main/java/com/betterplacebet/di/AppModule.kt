@@ -10,6 +10,7 @@ import com.betterplacebet.data.remote.OddsApiService
 import com.betterplacebet.data.remote.PolymarketClobService
 import com.betterplacebet.data.remote.PolymarketGammaService
 import com.betterplacebet.data.remote.Web3RpcService
+import com.betterplacebet.data.remote.Web3WalletConnector
 import com.betterplacebet.data.remote.ai.AiProvider
 import com.betterplacebet.data.remote.ai.AiProviderRouter
 import com.betterplacebet.data.remote.ai.AnthropicAiProvider
@@ -125,6 +126,7 @@ val appModule = module {
     single { ScannerRepository(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BetRepository(get(), get(), get(), get()) }
     single { WalletRepository(get(), get()) }
+    single { Web3WalletConnector(get(), get()) }
     single { AiRepository(androidContext(), get(), get()) }
 
     // WorkManager
@@ -132,8 +134,8 @@ val appModule = module {
     worker { ValueScannerWorker(androidContext(), get(), get(), get()) }
 
     // ViewModels
-    viewModel { ScannerViewModel(get(), get(), get(), get()) }
+    viewModel { ScannerViewModel(get(), get(), get(), get(), get()) }
     viewModel { AiAssistantViewModel(get(), get()) }
     viewModel { BetTrackerViewModel(get(), get(), get(), get()) }
-    viewModel { WalletSettingsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { WalletSettingsViewModel(get(), get(), get(), get(), get(), get()) }
 }

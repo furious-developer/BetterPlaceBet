@@ -12,6 +12,9 @@ interface EventDao {
     @Query("SELECT * FROM cached_events WHERE sport = :sport AND isPropOrNiche = :isPropOrNiche ORDER BY commenceTimeEpochMs ASC")
     fun observeEvents(sport: String, isPropOrNiche: Boolean): Flow<List<CachedEventEntity>>
 
+    @Query("SELECT * FROM cached_events WHERE isPropOrNiche = :isPropOrNiche ORDER BY commenceTimeEpochMs ASC")
+    fun observeAllEventsByProp(isPropOrNiche: Boolean): Flow<List<CachedEventEntity>>
+
     @Query("SELECT * FROM cached_events ORDER BY commenceTimeEpochMs ASC")
     fun observeAllEvents(): Flow<List<CachedEventEntity>>
 
