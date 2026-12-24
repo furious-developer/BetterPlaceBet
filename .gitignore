@@ -13,6 +13,9 @@ local.properties
 *.keystore
 *.jks
 keystore.properties
+.env
+.env.*
+*.env
 
 # IDE & OS
 .idea/
