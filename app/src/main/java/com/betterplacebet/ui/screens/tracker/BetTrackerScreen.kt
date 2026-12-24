@@ -55,7 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,7 @@ import com.betterplacebet.ui.components.ClvPercentBadge
 import com.betterplacebet.ui.components.EquityAndClvChart
 import com.betterplacebet.ui.components.EvPercentBadge
 import com.betterplacebet.ui.components.ExposureSegmentedBar
+import com.betterplacebet.ui.components.HeroTerminalCard
 import com.betterplacebet.ui.components.LiveHedgeCashoutSheet
 import com.betterplacebet.ui.components.MonteCarloStatsSheet
 import com.betterplacebet.ui.components.TabularText
@@ -88,6 +91,7 @@ import java.util.Locale
 @Composable
 fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val bets by viewModel.bets.collectAsState()
@@ -180,21 +184,22 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                 }
             }
 
-            // Portfolio Exposure & Equity/CLV Curve Dashboard
+            // Portfolio Exposure & Equity/CLV Curve Hero Dashboard
             item {
-                TerminalCard(containerColor = TerminalColors.SurfaceElevated) {
+                HeroTerminalCard(glowColor = TerminalColors.HeroGlowCyan) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("OPEN EXPOSURE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextSecondary)
+                            Text("OPEN EXPOSURE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = TerminalColors.TextSecondary)
                             TabularText(
                                 text = formatEur(summary.openExposureEur),
-                                fontSize = 22.sp,
-                                color = if (summary.openExposurePercent >= 15.0) TerminalColors.MarginalAmber else TerminalColors.EvGreen
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (summary.openExposurePercent >= settings.maxPortfolioExposurePercent) TerminalColors.MarginalAmber else TerminalColors.TextPrimary
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("LIQUID BANKROLL", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 15.sp, color = TerminalColors.SharpCyan)
+                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 16.sp, color = TerminalColors.SharpCyan)
                         }
                     }
 
@@ -378,10 +383,12 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             confirmValueChange = { value ->
                                 when (value) {
                                     SwipeToDismissBoxValue.StartToEnd -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         viewModel.settleBet(bet.id, BetStatus.WON)
                                         false
                                     }
                                     SwipeToDismissBoxValue.EndToStart -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         viewModel.settleBet(bet.id, BetStatus.LOST)
                                         false
                                     }

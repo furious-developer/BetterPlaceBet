@@ -5,7 +5,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.betterplacebet.data.remote.AzuroService
 import com.betterplacebet.domain.model.ParlayLegInput
 import androidx.compose.foundation.background
@@ -110,6 +112,7 @@ fun TradeTicketBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var matchName by remember { mutableStateOf(prefill.matchName) }
@@ -554,6 +557,7 @@ fun TradeTicketBottomSheet(
                 val splitCount = if (applyTicketSplit) evaluation.ticketSplitRecommendation?.ticketCount ?: 1 else 1
                 Button(
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLogBet(
                             matchName.ifBlank { "Manual Slip" },
                             prefill.sport,

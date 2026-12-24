@@ -74,6 +74,7 @@ import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.SportType
 import com.betterplacebet.ui.components.ExposureSegmentedBar
+import com.betterplacebet.ui.components.HeroTerminalCard
 import com.betterplacebet.ui.components.QuotaPill
 import com.betterplacebet.ui.components.SectionHeader
 import com.betterplacebet.ui.components.TabularText
@@ -147,17 +148,17 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
                 item { TerminalBanner(msg, isError = false, onDismiss = viewModel::dismissMessages) }
             }
 
-            // 1. TOTAL BANKROLL & EXPOSURE OVERVIEW CARD
+            // 1. TOTAL BANKROLL & EXPOSURE AMBIENT GLOW HERO CARD
             item {
-                TerminalCard(containerColor = TerminalColors.SurfaceElevated, borderColor = TerminalColors.EvGreen.copy(alpha = 0.5f)) {
+                HeroTerminalCard(glowColor = TerminalColors.HeroGlowTop, borderColor = TerminalColors.EvGreen.copy(alpha = 0.4f)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("TOTAL BANKROLL (FIAT + CRYPTO)", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-                            TabularText(formatEur(wallet.totalBankrollEur), fontSize = 24.sp, color = TerminalColors.EvGreen)
+                            Text("TOTAL BANKROLL (FIAT + CRYPTO)", fontSize = 10.sp, letterSpacing = 0.6.sp, color = TerminalColors.TextSecondary)
+                            TabularText(formatEur(wallet.totalBankrollEur), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreenBright)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text("LIQUID AVAILABLE", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 15.sp, color = TerminalColors.SharpCyan)
+                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 16.sp, color = TerminalColors.SharpCyan)
                         }
                     }
 

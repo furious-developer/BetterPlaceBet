@@ -1,5 +1,10 @@
 package com.betterplacebet.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,14 +61,84 @@ fun TerminalCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = containerColor,
-        border = BorderStroke(0.8.dp, borderColor)
+        border = BorderStroke(0.75.dp, borderColor)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(13.dp),
             content = content
         )
+    }
+}
+
+/**
+ * Ambient-glow hero card for Portfolio & Bankroll dashboards (Phantom / TradingView style).
+ */
+@Composable
+fun HeroTerminalCard(
+    modifier: Modifier = Modifier,
+    glowColor: Color = TerminalColors.HeroGlowTop,
+    borderColor: Color = TerminalColors.EvGreen.copy(alpha = 0.35f),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(glowColor, TerminalColors.Surface, TerminalColors.Surface)
+                )
+            )
+            .border(0.8.dp, borderColor, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+    ) {
+        Column(content = content)
+    }
+}
+
+/**
+ * Smooth pulsing skeleton placeholder shown while refreshing matches or live feeds.
+ */
+@Composable
+fun SkeletonMatchCard(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val alpha = transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.65f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "shimmerAlpha"
+    ).value
+
+    TerminalCard(modifier = modifier, borderColor = TerminalColors.BorderSubtle) {
+        Box(
+            Modifier
+                .fillMaxWidth(0.45f)
+                .height(10.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(TerminalColors.SurfaceHighlight.copy(alpha = alpha))
+        )
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier
+                .fillMaxWidth(0.78f)
+                .height(16.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(TerminalColors.SurfaceHighlight.copy(alpha = alpha))
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(3) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(TerminalColors.SurfaceElevated.copy(alpha = alpha))
+                )
+            }
+        }
     }
 }
 

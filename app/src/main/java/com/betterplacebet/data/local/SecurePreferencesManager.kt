@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.betterplacebet.BuildConfig
 import com.betterplacebet.domain.model.AiProviderSettings
 import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.AppSettings
@@ -59,8 +60,15 @@ class SecurePreferencesManager(context: Context) {
         val leaguesMap = SportType.entries.associateWith { sport ->
             prefs.getString("league_key_${sport.name}", sport.oddsApiKey) ?: sport.oddsApiKey
         }
+        val storedOddsKey = (prefs.getString(KEY_ODDS_API_KEY, "") ?: "").ifBlank {
+            BuildConfig.DEFAULT_ODDS_API_KEY.also { seed ->
+                if (seed.isNotBlank()) {
+                    prefs.edit().putString(KEY_ODDS_API_KEY, seed).apply()
+                }
+            }
+        }
         return AppSettings(
-            oddsApiKey = prefs.getString(KEY_ODDS_API_KEY, "") ?: "",
+            oddsApiKey = storedOddsKey,
             devigMethod = runCatching {
                 DevigMethod.valueOf(prefs.getString(KEY_DEVIG_METHOD, DevigMethod.SHIN.name) ?: DevigMethod.SHIN.name)
             }.getOrDefault(DevigMethod.SHIN),

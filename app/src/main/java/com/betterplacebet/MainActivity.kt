@@ -10,6 +10,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -230,24 +233,28 @@ private fun BetterPlaceBetRoot(
         modifier = Modifier.fillMaxSize(),
         containerColor = TerminalColors.Bg,
         bottomBar = {
-            NavigationBar(
-                containerColor = TerminalColors.Surface,
-                contentColor = TerminalColors.TextPrimary
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = TerminalColors.EvGreen,
-                            selectedTextColor = TerminalColors.EvGreen,
-                            indicatorColor = TerminalColors.EvGreenBg,
-                            unselectedIconColor = TerminalColors.TextSecondary,
-                            unselectedTextColor = TerminalColors.TextSecondary
+            Column {
+                HorizontalDivider(thickness = 0.6.dp, color = TerminalColors.Divider)
+                NavigationBar(
+                    containerColor = TerminalColors.Surface,
+                    contentColor = TerminalColors.TextPrimary,
+                    tonalElevation = 0.dp
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            icon = { Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(21.dp)) },
+                            label = { Text(tab.label, fontSize = 10.sp, fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = TerminalColors.EvGreen,
+                                selectedTextColor = TerminalColors.EvGreen,
+                                indicatorColor = TerminalColors.EvGreenBg,
+                                unselectedIconColor = TerminalColors.TextMuted,
+                                unselectedTextColor = TerminalColors.TextMuted
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -257,17 +264,19 @@ private fun BetterPlaceBetRoot(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (selectedTab) {
-                0 -> ScannerScreen(
-                    viewModel = scannerVm,
-                    onOpenAiForMatch = { eventId, matchTitle, contextBlock ->
-                        assistantVm.openMatchContext(eventId, matchTitle, contextBlock)
-                        selectedTab = 1
-                    }
-                )
-                1 -> AiAssistantScreen(viewModel = assistantVm)
-                2 -> BetTrackerScreen(viewModel = trackerVm)
-                3 -> WalletSettingsScreen(viewModel = settingsVm)
+            Crossfade(targetState = selectedTab, animationSpec = tween(180), label = "tabTransition") { tabIdx ->
+                when (tabIdx) {
+                    0 -> ScannerScreen(
+                        viewModel = scannerVm,
+                        onOpenAiForMatch = { eventId, matchTitle, contextBlock ->
+                            assistantVm.openMatchContext(eventId, matchTitle, contextBlock)
+                            selectedTab = 1
+                        }
+                    )
+                    1 -> AiAssistantScreen(viewModel = assistantVm)
+                    2 -> BetTrackerScreen(viewModel = trackerVm)
+                    3 -> WalletSettingsScreen(viewModel = settingsVm)
+                }
             }
         }
     }
