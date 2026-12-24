@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0A0E14"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#131B26"
+        android:pathData="M18,18 L90,18 A10,10 0 0,1 100,28 L100,80 A10,10 0 0,1 90,90 L18,90 A10,10 0 0,1 8,80 L8,28 A10,10 0 0,1 18,18 Z" />
+    <!-- Upward terminal EV chart line -->
+    <path
+        android:strokeColor="#00E676"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M22,72 L42,54 L56,62 L84,32" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M84,32 L72,33 L83,44 Z" />
+    <!-- +EV badge accent -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M28,34 L28,48 M21,41 L35,41" />
+</vector>

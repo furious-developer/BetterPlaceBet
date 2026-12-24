@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.BetterPlaceBet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF0A0E14</item>
+        <item name="android:navigationBarColor">#FF0E131B</item>
+        <item name="android:windowBackground">#FF0A0E14</item>
+    </style>
+</resources>
