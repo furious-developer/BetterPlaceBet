@@ -5,6 +5,7 @@ import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.BetRecord
 import com.betterplacebet.domain.model.PortfolioSummary
 import com.betterplacebet.domain.model.SlipOcrResult
+import com.betterplacebet.domain.model.TopRecommendedPick
 import java.util.Locale
 
 /**
@@ -88,6 +89,51 @@ class AiProviderRouter(
             modelId = cfg?.chatModel?.ifBlank { type.defaultChatModel } ?: type.defaultChatModel
         )
         return findProvider(type).testConnection(callConfig)
+    }
+
+    /**
+     * Phase 3: 1-Tap AI Sanity Check on Top PLAY NOW candidates (uses live web search grounding when enabled)
+     * to detect injury traps, lineup rotations, suspensions, or stale-line hazards before placing bets.
+     */
+    suspend fun runTopPicksSanityCheck(picks: List<TopRecommendedPick>): Result<AiResponse> {
+        if (picks.isEmpty()) return Result.failure(IllegalArgumentException("Nema aktivnih PLAY NOW parova za provjeru."))
+        val (config, canSearch) = activeChatConfig()
+        val systemPrompt = buildString {
+            appendLine("You are a sharp sports-betting pre-execution risk officer. Reply in concise Croatian.")
+            if (canSearch) {
+                appendLine("LIVE WEB SEARCH IS ENABLED: Verify breaking injuries, starting lineups, suspensions, B2B fatigue, and weather for each listed match.")
+            } else {
+                appendLine("LIVE WEB SEARCH IS UNAVAILABLE: Do NOT invent breaking injuries. Flag market/line-staleness risks and remind the user which lineup news to check manually.")
+            }
+            appendLine("For EACH pick, output EXACTLY 1-2 short lines starting with one status tag:")
+            appendLine("- ✅ ČISTO — nema ključnih izostanaka ili zamke kvote")
+            appendLine("- ⚠️ RIZIK SASTAVA — upitni ključni igrači, rotacija ili umor")
+            appendLine("- 🛑 ZAMKA STARE KVOTE — potvrđena ozljeda/vijest zbog koje kvota može biti zastarjela")
+            appendLine("Keep the total response crisp and scannable.")
+        }
+
+        val userPrompt = buildString {
+            appendLine("Provjeri sljedeće top +EV / ARB / STEAM prijedloge prije uplate:")
+            picks.take(4).forEachIndexed { idx, p ->
+                val evStr = p.netEvPercent?.let { "+${fmt(it)}% EV" } ?: p.badgeLabel
+                appendLine(
+                    "${idx + 1}. [${p.sport.shortCode} · ${p.leagueName}] ${p.matchTitle} | " +
+                        "Tržište: ${p.marketLabel} · Izbor: ${p.recommendedSelection} | " +
+                        "${p.bestVenueLabel} @ ${fmt(p.referenceOdds)} (Fair ${fmt(p.fairDecimalOdds)}, $evStr)"
+                )
+            }
+        }
+
+        val res = findProvider(config.providerType).chat(
+            config = config,
+            systemPrompt = systemPrompt,
+            messages = listOf(AiPromptMessage("user", userPrompt)),
+            enableWebSearch = canSearch
+        )
+        return res.map { resp ->
+            val prefix = if (!resp.webSearchUsed) "⚠️ Bez live pretrage weba (uključi Gemini Search Grounding za svježe ozljede):\n" else ""
+            resp.copy(text = prefix + resp.text)
+        }
     }
 
     suspend fun runAnonymizedPerformanceAudit(

@@ -15,6 +15,7 @@ import com.betterplacebet.domain.model.BetRecord
 import com.betterplacebet.domain.model.ChatMessage
 import com.betterplacebet.domain.model.PortfolioSummary
 import com.betterplacebet.domain.model.SlipOcrResult
+import com.betterplacebet.domain.model.TopRecommendedPick
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -83,6 +84,10 @@ class AiRepository(
         summary: PortfolioSummary,
         bets: List<BetRecord>
     ): Result<AiResponse> = aiRouter.runAnonymizedPerformanceAudit(summary, bets)
+
+    suspend fun runTopPicksSanityCheck(
+        picks: List<TopRecommendedPick>
+    ): Result<AiResponse> = aiRouter.runTopPicksSanityCheck(picks)
 
     suspend fun testProviderConnection(type: AiProviderType): Result<String> =
         aiRouter.testProviderConnection(type)

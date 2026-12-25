@@ -8,6 +8,7 @@ import com.betterplacebet.BuildConfig
 import com.betterplacebet.domain.model.AiProviderSettings
 import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.QuotaStatus
 import com.betterplacebet.domain.model.SportType
@@ -67,6 +68,20 @@ class SecurePreferencesManager(context: Context) {
                 }
             }
         }
+        val storedVenuesRaw = prefs.getString(KEY_ENABLED_VENUES, null)
+        val parsedVenues = if (storedVenuesRaw.isNullOrBlank()) {
+            setOf(
+                BookmakerVenue.AZURO,
+                BookmakerVenue.POLYMARKET,
+                BookmakerVenue.SUPERSPORT,
+                BookmakerVenue.FAVBET
+            )
+        } else {
+            storedVenuesRaw.split(",")
+                .mapNotNull { name -> runCatching { BookmakerVenue.valueOf(name.trim()) }.getOrNull() }
+                .toSet()
+                .ifEmpty { setOf(BookmakerVenue.AZURO, BookmakerVenue.POLYMARKET, BookmakerVenue.SUPERSPORT, BookmakerVenue.FAVBET) }
+        }
         return AppSettings(
             oddsApiKey = storedOddsKey,
             devigMethod = runCatching {
@@ -101,6 +116,8 @@ class SecurePreferencesManager(context: Context) {
                 SportType.valueOf(prefs.getString(KEY_BG_SCAN_SPORT, SportType.FOOTBALL.name) ?: SportType.FOOTBALL.name)
             }.getOrDefault(SportType.FOOTBALL),
             backgroundScanMinEvPercent = prefs.getFloat(KEY_BG_SCAN_MIN_EV, 3.0f).toDouble(),
+            enabledVenues = parsedVenues,
+            includeEuOddsApiSoftBooks = prefs.getBoolean(KEY_INCLUDE_EU_SOFT_BOOKS, false),
             providers = providerMap
         )
     }
@@ -155,6 +172,8 @@ class SecurePreferencesManager(context: Context) {
             putInt(KEY_BG_SCAN_INTERVAL, updated.backgroundScanIntervalMinutes)
             putString(KEY_BG_SCAN_SPORT, updated.backgroundScanSport.name)
             putFloat(KEY_BG_SCAN_MIN_EV, updated.backgroundScanMinEvPercent.toFloat())
+            putString(KEY_ENABLED_VENUES, updated.enabledVenues.joinToString(",") { it.name })
+            putBoolean(KEY_INCLUDE_EU_SOFT_BOOKS, updated.includeEuOddsApiSoftBooks)
             updated.selectedLeagueKeys.forEach { (sport, leagueKey) ->
                 putString("league_key_${sport.name}", leagueKey)
             }
@@ -228,6 +247,8 @@ class SecurePreferencesManager(context: Context) {
         private const val KEY_BG_SCAN_INTERVAL = "bg_scan_interval"
         private const val KEY_BG_SCAN_SPORT = "bg_scan_sport"
         private const val KEY_BG_SCAN_MIN_EV = "bg_scan_min_ev"
+        private const val KEY_ENABLED_VENUES = "enabled_venues"
+        private const val KEY_INCLUDE_EU_SOFT_BOOKS = "include_eu_soft_books"
 
         private const val KEY_FIAT_BANKROLL = "fiat_bankroll_eur"
         private const val KEY_POLYGON_ADDR = "polygon_public_address"

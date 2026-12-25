@@ -5,6 +5,7 @@ import com.betterplacebet.data.remote.PhantomCryptoBox
 import com.betterplacebet.data.remote.ai.AiSlipOcrParser
 import com.betterplacebet.domain.math.TopPicksEngine
 import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.MarketLine
 import com.betterplacebet.domain.model.MatchOddsCard
@@ -133,7 +134,11 @@ class SecurityAndParserTest {
             card("m5", SportType.NFL, "Chiefs vs Bills", OutcomeOdds("Chiefs", null, 1.80, "Pinnacle", 0.55, 1.82))
         )
 
-        val top4 = TopPicksEngine.selectTop4Picks(matches, AppSettings(), maxCount = 4)
+        val top4 = TopPicksEngine.selectTop4Picks(
+            matches,
+            AppSettings(enabledVenues = BookmakerVenue.entries.toSet()),
+            maxCount = 4
+        )
         assertEquals(4, top4.size)
         assertEquals("ARB", top4[0].badgeType)
         assertEquals("EV", top4[1].badgeType)

@@ -13,14 +13,20 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.betterplacebet.MainActivity
 import com.betterplacebet.data.local.SecurePreferencesManager
 import com.betterplacebet.data.repository.ScannerRepository
+import com.betterplacebet.domain.model.MarketFilter
+import com.betterplacebet.domain.model.SportType
+import com.betterplacebet.domain.model.TimeHorizonFilter
 import java.util.concurrent.TimeUnit
 
 class ValueScannerWorker(
@@ -109,6 +115,41 @@ class ValueScannerWorker(
     }
 }
 
+class PreKickoffClvWorker(
+    appContext: Context,
+    workerParams: WorkerParameters,
+    private val prefs: SecurePreferencesManager,
+    private val scannerRepository: ScannerRepository
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val settings = prefs.settings.value
+        if (settings.oddsApiKey.isBlank()) return Result.success()
+
+        // Quota Guard: preserve monthly quota if < 15 requests left
+        val remaining = prefs.quotaStatus.value.remaining
+        if (remaining != null && remaining < 15) return Result.success()
+
+        val sportName = inputData.getString(KEY_SPORT) ?: return Result.success()
+        val sport = runCatching { SportType.valueOf(sportName) }.getOrNull() ?: return Result.success()
+
+        // Refreshing the sport ~15 min before kickoff automatically runs autoHarvestClosingOdds()
+        runCatching {
+            scannerRepository.refreshSportOdds(
+                sport = sport,
+                marketFilter = MarketFilter.MAIN_LINES,
+                timeHorizon = TimeHorizonFilter.HOURS_24
+            )
+        }
+        return Result.success()
+    }
+
+    companion object {
+        const val KEY_SPORT = "sport_name"
+        const val WORK_PREFIX = "bpb_pre_kickoff_clv_"
+    }
+}
+
 class BackgroundScannerScheduler(private val context: Context) {
     fun syncSchedule(enabled: Boolean, intervalMinutes: Int) {
         val workManager = WorkManager.getInstance(context)
@@ -128,6 +169,40 @@ class BackgroundScannerScheduler(private val context: Context) {
             ValueScannerWorker.WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
             request
+        )
+    }
+
+    /**
+     * Phase 3: Schedules a one-shot closing-line harvest ~15 minutes prior to kickoff
+     * for a newly logged PENDING bet so CLV% reflects true closing sharp odds.
+     */
+    fun schedulePreKickoffClv(
+        matchKey: String,
+        sport: SportType,
+        commenceTimeEpochMs: Long
+    ) {
+        val now = System.currentTimeMillis()
+        val targetTimeMs = commenceTimeEpochMs - 15L * 60_000L
+        val delayMs = targetTimeMs - now
+        if (delayMs < 60_000L || delayMs > 7L * 24 * 3_600_000L) return
+
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val data = Data.Builder()
+            .putString(PreKickoffClvWorker.KEY_SPORT, sport.name)
+            .build()
+        val req = OneTimeWorkRequestBuilder<PreKickoffClvWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .setConstraints(constraints)
+            .setInputData(data)
+            .build()
+
+        val uniqueKey = PreKickoffClvWorker.WORK_PREFIX + matchKey.hashCode().toString()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            uniqueKey,
+            ExistingWorkPolicy.REPLACE,
+            req
         )
     }
 }

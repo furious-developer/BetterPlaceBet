@@ -115,6 +115,8 @@ object MonteCarloStatsEngine {
             p95Curve.add(arr[(SIM_PATHS * 0.95).toInt().coerceAtMost(SIM_PATHS - 1)])
         }
 
+        val edgeProfile = EdgeProfileEngine.buildProfile(bets)
+
         return MonteCarloReport(
             sampleSize = clvValues.size,
             avgClvPercent = avgClv,
@@ -131,7 +133,10 @@ object MonteCarloStatsEngine {
             expectedMaxDrawdownPercent = maxDrawdowns.average(),
             p5Curve = p5Curve,
             medianCurve = medianCurve,
-            p95Curve = p95Curve
+            p95Curve = p95Curve,
+            brierScore = edgeProfile.brierScore,
+            logLoss = edgeProfile.logLoss,
+            calibrationSampleSize = edgeProfile.calibrationSampleSize
         )
     }
 

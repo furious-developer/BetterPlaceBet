@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,8 +50,10 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.betterplacebet.domain.math.EdgeProfileEngine
 import com.betterplacebet.domain.model.BetRecord
 import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.BookmakerVenue
@@ -73,10 +77,13 @@ import com.betterplacebet.ui.components.ExposureSegmentedBar
 import com.betterplacebet.ui.components.HeroTerminalCard
 import com.betterplacebet.ui.components.LiveHedgeCashoutSheet
 import com.betterplacebet.ui.components.MonteCarloStatsSheet
+import com.betterplacebet.ui.components.SectionHeader
+import com.betterplacebet.ui.components.SegmentedPillBar
 import com.betterplacebet.ui.components.TabularText
 import com.betterplacebet.ui.components.TerminalBadge
 import com.betterplacebet.ui.components.TerminalBanner
 import com.betterplacebet.ui.components.TerminalCard
+import com.betterplacebet.ui.components.TerminalTopBar
 import com.betterplacebet.ui.components.VenueChip
 import com.betterplacebet.ui.components.formatEur
 import com.betterplacebet.ui.components.formatOdds
@@ -89,7 +96,10 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
+fun BetTrackerScreen(
+    viewModel: BetTrackerViewModel,
+    onOpenAiStandalone: () -> Unit = {}
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val uiState by viewModel.uiState.collectAsState()
@@ -101,58 +111,68 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
     var showManualBetDialog by remember { mutableStateOf(false) }
     var closingOddsTargetBet by remember { mutableStateOf<BetRecord?>(null) }
     var liveHedgeTargetBet by remember { mutableStateOf<BetRecord?>(null) }
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Aktivne, 1 = Povijest, 2 = Analitika
 
-    val visibleBets = remember(bets, uiState.filter) {
-        when (uiState.filter) {
-            TrackerFilter.ALL -> bets
-            TrackerFilter.PENDING -> bets.filter { it.status == BetStatus.PENDING }
-            TrackerFilter.SETTLED -> bets.filter { it.status != BetStatus.PENDING }
-        }
-    }
+    val pendingBets = remember(bets) { bets.filter { it.status == BetStatus.PENDING } }
+    val settledBets = remember(bets) { bets.filter { it.status != BetStatus.PENDING } }
+    val edgeProfile = remember(bets) { EdgeProfileEngine.buildProfile(bets) }
+    val visibleBets = if (subTab == 0) pendingBets else settledBets
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TerminalColors.Bg)
     ) {
-        // Header
-        Row(
+        TerminalTopBar(
+            title = "Oklade",
+            titleColor = TerminalColors.TextPrimary,
+            actions = {
+                IconButton(onClick = onOpenAiStandalone, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = "AI Analitičar", tint = TerminalColors.ChampagneGold, modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                    onClick = {
+                        viewModel.exportCsv { uri ->
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "BetterPlaceBet Evidencija CSV")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Izvezi oklade (CSV)"))
+                        }
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = "Izvezi CSV", tint = TerminalColors.TextSecondary, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = { showManualBetDialog = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Add, contentDescription = "Dodaj ručno", tint = TerminalColors.EvGreen, modifier = Modifier.size(21.dp))
+                }
+            }
+        )
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(TerminalColors.Surface)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
-            Column {
-                Text("PORTFOLIO & CLV TRACKER", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen)
-                Text("Swipe Pending Bets: Right = WON · Left = LOST", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                IconButton(onClick = {
-                    viewModel.exportCsv { uri ->
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/csv"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, "BetterPlaceBet Ledger CSV")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Export Bets CSV"))
-                    }
-                }) {
-                    Icon(Icons.Default.Share, contentDescription = "Export CSV", tint = TerminalColors.SharpCyan)
-                }
-                IconButton(onClick = { showManualBetDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "Manual Bet", tint = TerminalColors.EvGreen)
-                }
-            }
+            SegmentedPillBar(
+                options = listOf(
+                    "Aktivne (${pendingBets.size})",
+                    "Povijest (${settledBets.size})",
+                    "Analitika"
+                ),
+                selectedIndex = subTab,
+                accentColor = TerminalColors.ChampagneGold,
+                onSelect = { subTab = it }
+            )
         }
-        HorizontalDivider(color = TerminalColors.Divider)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             uiState.errorMessage?.let { err ->
                 item { TerminalBanner(err, isError = true, onDismiss = viewModel::dismissMessages) }
@@ -168,15 +188,15 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                         borderColor = TerminalColors.NegRed.copy(alpha = 0.7f)
                     ) {
                         Text(
-                            text = "🛡️ TILT GUARD COOL-DOWN ACTIVE (0.5× KELLY)",
+                            text = "🛡️ TILT GUARD AKTIVAN (0.5× KELLY)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = TerminalColors.NegRed
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "24h Loss: ${formatEur(summary.tiltGuard.dailyLossEur)} / ${formatEur(summary.tiltGuard.dailyLimitEur)} · " +
-                                "7d Loss: ${formatEur(summary.tiltGuard.weeklyLossEur)} / ${formatEur(summary.tiltGuard.weeklyLimitEur)}. Trade Ticket automatically halves Kelly sizing.",
+                            text = "Gubitak 24h: ${formatEur(summary.tiltGuard.dailyLossEur)} / ${formatEur(summary.tiltGuard.dailyLimitEur)} · " +
+                                "7d: ${formatEur(summary.tiltGuard.weeklyLossEur)} / ${formatEur(summary.tiltGuard.weeklyLimitEur)}. Kelly ulog je automatski prepolovljen.",
                             fontSize = 11.sp,
                             color = TerminalColors.TextPrimary
                         )
@@ -184,21 +204,21 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                 }
             }
 
-            // Portfolio Exposure & Equity/CLV Curve Hero Dashboard
+            // Compact Hero Summary on Aktivne / Povijest, Full Equity + Analytics on Analitika
             item {
                 HeroTerminalCard(glowColor = TerminalColors.HeroGlowCyan) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("OPEN EXPOSURE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = TerminalColors.TextSecondary)
+                            Text("OTVORENA IZLOŽENOST", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = TerminalColors.TextSecondary)
                             TabularText(
                                 text = formatEur(summary.openExposureEur),
-                                fontSize = 26.sp,
+                                fontSize = 24.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (summary.openExposurePercent >= settings.maxPortfolioExposurePercent) TerminalColors.MarginalAmber else TerminalColors.TextPrimary
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("LIQUID BANKROLL", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                            Text("SLOBODNI BANKROLL", fontSize = 10.sp, color = TerminalColors.TextSecondary)
                             TabularText(formatEur(summary.liquidBankrollEur), fontSize = 16.sp, color = TerminalColors.SharpCyan)
                         }
                     }
@@ -210,16 +230,16 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                         maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent
                     )
 
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp), color = TerminalColors.Divider)
+                    if (subTab == 2) {
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = TerminalColors.Divider)
+                        EquityAndClvChart(bets = bets)
+                    }
 
-                    // Realized P/L vs Expected CLV Curve Chart
-                    EquityAndClvChart(bets = bets)
-
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp), color = TerminalColors.Divider)
+                    HorizontalDivider(Modifier.padding(vertical = 9.dp), color = TerminalColors.Divider)
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("NET P/L", fontSize = 9.sp, color = TerminalColors.TextSecondary)
+                            Text("NETO P/L", fontSize = 9.sp, color = TerminalColors.TextSecondary)
                             TabularText(
                                 formatSignedEur(summary.totalProfitEur),
                                 fontSize = 14.sp,
@@ -235,7 +255,7 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             )
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("AVG CLV %", fontSize = 9.sp, color = TerminalColors.TextSecondary)
+                            Text("PROSJ. CLV", fontSize = 9.sp, color = TerminalColors.TextSecondary)
                             val clv = summary.avgClvPercent
                             TabularText(
                                 text = clv?.let { "${if (it >= 0) "+" else ""}${String.format(Locale.US, "%.2f", it)}%" } ?: "—",
@@ -248,17 +268,17 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("WIN RATE", fontSize = 9.sp, color = TerminalColors.TextSecondary)
+                            Text("USPJEŠNOST", fontSize = 9.sp, color = TerminalColors.TextSecondary)
                             TabularText("${String.format(Locale.US, "%.0f", summary.winRatePercent)}% (${summary.settledCount})", fontSize = 13.sp)
                         }
                     }
                 }
             }
 
-            // Action Row: AI Audit, Monte Carlo, Auto-Settle & Azuro Sync
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (subTab == 2) {
+                // ANALITIKA POD-TAB: AI Audit, Monte Carlo + Brier, Osobni Edge Profile po sportu & kladionici
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = viewModel::runAiPerformanceAudit,
                             enabled = !uiState.isAuditing,
@@ -268,18 +288,76 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             if (uiState.isAuditing) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = TerminalColors.SteamPurple)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Auditing...", color = TerminalColors.SteamPurple, fontSize = 11.sp)
+                                Text("Analiziram...", color = TerminalColors.SteamPurple, fontSize = 11.sp)
                             } else {
                                 Icon(Icons.Default.Analytics, null, modifier = Modifier.size(15.dp), tint = TerminalColors.SteamPurple)
                                 Spacer(Modifier.width(5.dp))
-                                Text("AI Audit", color = TerminalColors.SteamPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("AI Audit portfelja", color = TerminalColors.SteamPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         OutlinedButton(onClick = viewModel::openMonteCarloReport, modifier = Modifier.weight(1f)) {
-                            Text("Skill & Monte Carlo", color = TerminalColors.SharpCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Monte Carlo & Brier", color = TerminalColors.SharpCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                }
+
+                // Osobni Edge Profile po sportu (Phase 3 Closed-Loop Feedback)
+                item {
+                    TerminalCard {
+                        SectionHeader("OSOBNI EDGE PROFILE (PO SPORTU)", "Empirijski CLV profil koji automatski vodi tvoje PLAY NOW preporuke")
+                        Spacer(Modifier.height(8.dp))
+                        if (edgeProfile.bySport.isEmpty()) {
+                            Text(
+                                "Zabilježi barem 3 oklade sa closing CLV kvotom u istom sportu kako bi algoritam izgradio tvoj osobni profil uspješnosti.",
+                                fontSize = 11.sp,
+                                color = TerminalColors.TextSecondary
+                            )
+                        } else {
+                            edgeProfile.bySport.values.sortedByDescending { it.avgClvPercent }.forEachIndexed { idx, st ->
+                                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = TerminalColors.Divider)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column {
+                                        Text(st.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("${st.sampleSize} CLV oklada · ROI ${String.format(Locale.US, "%.1f", st.roiPercent)}%", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                                    }
+                                    ClvPercentBadge(st.avgClvPercent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Učinak po kladionici
+                if (summary.byBookmaker.any { it.totalBets > 0 }) {
+                    item {
+                        TerminalCard {
+                            SectionHeader("UČINAK PO KLADIONICI", "Neto profit nakon HR poreza vs 0% kripto")
+                            Spacer(Modifier.height(8.dp))
+                            summary.byBookmaker.filter { it.totalBets > 0 }.forEachIndexed { idx, stat ->
+                                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = TerminalColors.Divider)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column {
+                                        Text("${stat.bookmaker.displayName} (${stat.totalBets})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "ROI ${String.format(Locale.US, "%.1f", stat.roiPercent)}% · CLV ${stat.avgClvPercent?.let { "${String.format(Locale.US, "%.1f", it)}%" } ?: "—"}",
+                                            fontSize = 10.sp,
+                                            color = TerminalColors.TextSecondary
+                                        )
+                                    }
+                                    TabularText(
+                                        formatSignedEur(stat.netProfitEur),
+                                        fontSize = 14.sp,
+                                        color = if (stat.netProfitEur >= 0) TerminalColors.EvGreen else TerminalColors.NegRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // AKTIVNE / POVIJEST AKCIJE (Auto-Settle + Sync Azuro)
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = viewModel::checkAutoSettle,
                             enabled = !uiState.isCheckingAutoSettle,
@@ -288,7 +366,7 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             if (uiState.isCheckingAutoSettle) {
                                 CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
                             } else {
-                                Text("Auto-Settle (ESPN)", color = TerminalColors.EvGreen, fontSize = 11.sp)
+                                Text("Auto-Zaključi (ESPN)", color = TerminalColors.EvGreen, fontSize = 11.sp)
                             }
                         }
                         OutlinedButton(
@@ -299,136 +377,104 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                             if (uiState.isSyncingAzuro) {
                                 CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
                             } else {
-                                Text("Sync Azuro Bets", color = TerminalColors.MarginalAmber, fontSize = 11.sp)
+                                Text("Uvezi Azuro oklade", color = TerminalColors.MarginalAmber, fontSize = 11.sp)
                             }
                         }
                     }
                 }
-            }
 
-            // Per-Bookmaker Breakdown Strip
-            if (summary.byBookmaker.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        summary.byBookmaker.forEach { stat ->
-                            TerminalCard(modifier = Modifier.width(152.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(stat.bookmaker.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text("${stat.totalBets}", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-                                }
-                                Spacer(Modifier.height(3.dp))
-                                TabularText(
-                                    formatSignedEur(stat.netProfitEur),
-                                    fontSize = 14.sp,
-                                    color = if (stat.netProfitEur >= 0) TerminalColors.EvGreen else TerminalColors.NegRed
-                                )
-                                Text(
-                                    "ROI ${String.format(Locale.US, "%.1f", stat.roiPercent)}% · CLV ${stat.avgClvPercent?.let { "${String.format(Locale.US, "%.1f", it)}%" } ?: "—"}",
-                                    fontSize = 10.sp,
-                                    color = TerminalColors.TextSecondary
-                                )
-                            }
+                // Lista oklada
+                if (visibleBets.isEmpty()) {
+                    item {
+                        TerminalCard(containerColor = TerminalColors.SurfaceElevated) {
+                            Text(
+                                if (subTab == 0) "Trenutno nemaš otvorenih oklada." else "Nema zaključenih oklada u povijesti.",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Dodirni bilo koju kvotu na Ponudi/Signalima ili skeniraj HR listić za unos oklade. Auto-CLV će automatski uhvatiti završnu kvotu 15 min prije početka.",
+                                fontSize = 12.sp,
+                                color = TerminalColors.TextSecondary
+                            )
                         }
                     }
-                }
-            }
-
-            // Filter Chips
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrackerFilter.entries.forEach { f ->
-                        FilterChip(
-                            selected = uiState.filter == f,
-                            onClick = { viewModel.setFilter(f) },
-                            label = { Text(f.label, fontSize = 11.sp) }
-                        )
-                    }
-                }
-            }
-
-            // Bet Ledger List (with Swipe-to-Settle on PENDING bets!)
-            if (visibleBets.isEmpty()) {
-                item {
-                    TerminalCard(containerColor = TerminalColors.SurfaceElevated) {
-                        Text("No bets logged yet.", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Tap any price tile on the Scanner or share a betting slip screenshot to BetterPlaceBet to log +EV bets in 1 tap. Auto-CLV automatically updates closing odds when you refresh before kickoff.",
-                            fontSize = 12.sp,
-                            color = TerminalColors.TextSecondary
-                        )
-                    }
-                }
-            } else {
-                items(visibleBets, key = { it.id }) { bet ->
-                    val matchedLive = remember(bet.matchName, liveScores) {
-                        val bm = bet.matchName.lowercase()
-                        liveScores.firstOrNull { g ->
-                            val ht = g.homeTeam.lowercase().split(" ").filter { it.length >= 4 }
-                            val at = g.awayTeam.lowercase().split(" ").filter { it.length >= 4 }
-                            ht.any { bm.contains(it) } && at.any { bm.contains(it) }
-                        }
-                    }
-                    val liveScoreLabel = matchedLive?.let {
-                        val prefix = if (it.isLive) "● " else ""
-                        "$prefix${it.statusClock} · ${it.homeScore}-${it.awayScore}"
-                    }
-                    if (bet.status == BetStatus.PENDING) {
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { value ->
-                                when (value) {
-                                    SwipeToDismissBoxValue.StartToEnd -> {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.settleBet(bet.id, BetStatus.WON)
-                                        false
-                                    }
-                                    SwipeToDismissBoxValue.EndToStart -> {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.settleBet(bet.id, BetStatus.LOST)
-                                        false
-                                    }
-                                    SwipeToDismissBoxValue.Settled -> false
-                                }
+                } else {
+                    items(visibleBets, key = { it.id }) { bet ->
+                        val matchedLive = remember(bet.matchName, liveScores) {
+                            val bm = bet.matchName.lowercase()
+                            liveScores.firstOrNull { g ->
+                                val ht = g.homeTeam.lowercase().split(" ").filter { it.length >= 4 }
+                                val at = g.awayTeam.lowercase().split(" ").filter { it.length >= 4 }
+                                ht.any { bm.contains(it) } && at.any { bm.contains(it) }
                             }
-                        )
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            backgroundContent = {
-                                val dir = dismissState.dismissDirection
-                                val bg = when (dir) {
-                                    SwipeToDismissBoxValue.StartToEnd -> TerminalColors.EvGreenBg
-                                    SwipeToDismissBoxValue.EndToStart -> TerminalColors.NegRedBg
-                                    else -> TerminalColors.Bg
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(bg)
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
-                                ) {
-                                    if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Check, null, tint = TerminalColors.EvGreen)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("SETTLE WON", fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen, fontSize = 12.sp)
+                        }
+                        val liveScoreLabel = matchedLive?.let {
+                            val prefix = if (it.isLive) "● " else ""
+                            "$prefix${it.statusClock} · ${it.homeScore}-${it.awayScore}"
+                        }
+                        if (bet.status == BetStatus.PENDING) {
+                            val dismissState = rememberSwipeToDismissBoxState(
+                                confirmValueChange = { value ->
+                                    when (value) {
+                                        SwipeToDismissBoxValue.StartToEnd -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.settleBet(bet.id, BetStatus.WON)
+                                            false
                                         }
-                                    } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("SETTLE LOST", fontWeight = FontWeight.ExtraBold, color = TerminalColors.NegRed, fontSize = 12.sp)
-                                            Spacer(Modifier.width(6.dp))
-                                            Icon(Icons.Default.Close, null, tint = TerminalColors.NegRed)
+                                        SwipeToDismissBoxValue.EndToStart -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.settleBet(bet.id, BetStatus.LOST)
+                                            false
+                                        }
+                                        SwipeToDismissBoxValue.Settled -> false
+                                    }
+                                }
+                            )
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                backgroundContent = {
+                                    val dir = dismissState.dismissDirection
+                                    val bg = when (dir) {
+                                        SwipeToDismissBoxValue.StartToEnd -> TerminalColors.EvGreenBg
+                                        SwipeToDismissBoxValue.EndToStart -> TerminalColors.NegRedBg
+                                        else -> TerminalColors.Bg
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(bg)
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
+                                    ) {
+                                        if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Check, null, tint = TerminalColors.EvGreen)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("DOBITNA", fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen, fontSize = 12.sp)
+                                            }
+                                        } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text("GUBITNA", fontWeight = FontWeight.ExtraBold, color = TerminalColors.NegRed, fontSize = 12.sp)
+                                                Spacer(Modifier.width(6.dp))
+                                                Icon(Icons.Default.Close, null, tint = TerminalColors.NegRed)
+                                            }
                                         }
                                     }
                                 }
+                            ) {
+                                BetLedgerCard(
+                                    bet = bet,
+                                    liveScoreBadge = liveScoreLabel,
+                                    onSettle = { status -> viewModel.settleBet(bet.id, status) },
+                                    onEditClosingOdds = { closingOddsTargetBet = bet },
+                                    onOpenLiveHedge = { liveHedgeTargetBet = bet },
+                                    onDelete = { viewModel.deleteBet(bet.id) }
+                                )
                             }
-                        ) {
+                        } else {
                             BetLedgerCard(
                                 bet = bet,
                                 liveScoreBadge = liveScoreLabel,
@@ -438,15 +484,6 @@ fun BetTrackerScreen(viewModel: BetTrackerViewModel) {
                                 onDelete = { viewModel.deleteBet(bet.id) }
                             )
                         }
-                    } else {
-                        BetLedgerCard(
-                            bet = bet,
-                            liveScoreBadge = liveScoreLabel,
-                            onSettle = { status -> viewModel.settleBet(bet.id, status) },
-                            onEditClosingOdds = { closingOddsTargetBet = bet },
-                            onOpenLiveHedge = { liveHedgeTargetBet = bet },
-                            onDelete = { viewModel.deleteBet(bet.id) }
-                        )
                     }
                 }
             }

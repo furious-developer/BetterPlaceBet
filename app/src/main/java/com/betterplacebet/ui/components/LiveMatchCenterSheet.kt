@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.betterplacebet.domain.math.LiveInPlayModelEngine
 import com.betterplacebet.domain.model.LiveMatchInfo
 import com.betterplacebet.domain.model.LiveTapePoint
 import com.betterplacebet.domain.model.MatchOddsCard
@@ -77,6 +78,7 @@ fun LiveMatchCenterSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var replayIndex by remember(tapePoints.size) { mutableIntStateOf((tapePoints.size - 1).coerceAtLeast(0)) }
+    val liveProjection = remember(card, liveInfo) { LiveInPlayModelEngine.project(card, liveInfo) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,14 +97,14 @@ fun LiveMatchCenterSheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("LIVE MATCH CENTER", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
+                        Text("LIVE MATCH CENTAR", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
                         if (liveInfo?.isLive == true) {
-                            TerminalBadge("● LIVE ${liveInfo.statusClock}", TerminalColors.NegRed, TerminalColors.NegRedBg)
+                            TerminalBadge("● UŽIVO ${liveInfo.statusClock}", TerminalColors.NegRed, TerminalColors.NegRedBg)
                         } else if (liveInfo != null) {
                             TerminalBadge(liveInfo.statusClock, TerminalColors.TextSecondary, TerminalColors.SurfaceElevated)
                         }
                     }
-                    Text("${card.leagueName} · Free ESPN Live Data (0 API Quota)", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                    Text("${card.leagueName} · Besplatni ESPN Live podaci (0 API kvote)", fontSize = 10.sp, color = TerminalColors.TextSecondary)
                 }
                 IconButton(onClick = onRefreshLive, enabled = !isLoading) {
                     if (isLoading) {
@@ -150,6 +152,81 @@ fun LiveMatchCenterSheet(
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.End
                     )
+                }
+            }
+
+            // Phase 2: Live In-Play Probability & Momentum Model (0 API Calls!)
+            liveProjection?.let { proj ->
+                TerminalCard(
+                    containerColor = TerminalColors.SurfaceElevated,
+                    borderColor = TerminalColors.SharpCyan.copy(alpha = 0.55f)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("LIVE IN-PLAY FAIR MODEL (0 API)", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
+                        TerminalBadge(proj.elapsedLabel, TerminalColors.EvGreenBright, TerminalColors.EvGreenBg)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LiveFairProbTile(
+                            label = card.homeTeam.take(11),
+                            probPct = proj.homeWinProb * 100.0,
+                            fairOdds = proj.homeFairOdds,
+                            accent = TerminalColors.EvGreenBright,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (proj.drawProb != null && proj.drawFairOdds != null) {
+                            LiveFairProbTile(
+                                label = "Draw (X)",
+                                probPct = proj.drawProb * 100.0,
+                                fairOdds = proj.drawFairOdds,
+                                accent = TerminalColors.MarginalAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        LiveFairProbTile(
+                            label = card.awayTeam.take(11),
+                            probPct = proj.awayWinProb * 100.0,
+                            fairOdds = proj.awayFairOdds,
+                            accent = TerminalColors.SharpCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (proj.overNext05FairOdds != null && proj.overNext15FairOdds != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                "Sljedeći gol (Ov +0.5): Fair ${formatOdds(proj.overNext05FairOdds)}",
+                                fontSize = 11.sp,
+                                color = TerminalColors.TextSecondary
+                            )
+                            Text(
+                                "Ov +1.5: Fair ${formatOdds(proj.overNext15FairOdds)}",
+                                fontSize = 11.sp,
+                                color = TerminalColors.TextSecondary
+                            )
+                        }
+                    }
+                    if (proj.momentumNoteHr.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(proj.momentumNoteHr, fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                    }
+                    proj.redCardNoteHr?.let { red ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(red, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TerminalColors.NegRed)
+                    }
+                    proj.hedgeOrValueSignalHr?.let { sig ->
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(TerminalColors.EvGreenBg)
+                                .border(0.75.dp, TerminalColors.EvGreen.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Text(sig, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreenBright)
+                        }
+                    }
                 }
             }
 
@@ -322,6 +399,28 @@ fun LiveMatchCenterSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LiveFairProbTile(
+    label: String,
+    probPct: Double,
+    fairOdds: Double,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(TerminalColors.Bg)
+            .border(0.75.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, fontSize = 10.sp, color = TerminalColors.TextSecondary, maxLines = 1)
+        TabularText(formatOdds(fairOdds), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+        TabularText("${String.format(Locale.US, "%.0f", probPct)}%", fontSize = 10.sp, color = TerminalColors.TextMuted)
     }
 }
 

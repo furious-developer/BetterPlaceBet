@@ -224,9 +224,9 @@ fun TradeTicketBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("TRADE TICKET · +EV & KELLY", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen)
+                    Text("LISTIĆ · +EV I KELLY", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen)
                     Text(
-                        "Vision: ${settings.effectiveVisionProvider().displayName} · Conf ${String.format(Locale.US, "%.0f", prefill.consensusConfidence * 100)}%",
+                        "Vision: ${settings.effectiveVisionProvider().displayName} · Pouzdanost ${String.format(Locale.US, "%.0f", prefill.consensusConfidence * 100)}%",
                         fontSize = 11.sp,
                         color = TerminalColors.TextSecondary
                     )
@@ -243,7 +243,7 @@ fun TradeTicketBottomSheet(
                     } else {
                         Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(15.dp), tint = TerminalColors.SharpCyan)
                         Spacer(Modifier.width(5.dp))
-                        Text("Scan Slip", fontSize = 11.sp, color = TerminalColors.SharpCyan)
+                        Text("Skeniraj listić", fontSize = 11.sp, color = TerminalColors.SharpCyan)
                     }
                 }
             }

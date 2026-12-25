@@ -59,7 +59,7 @@ fun MonteCarloStatsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SectionHeader("SKILL SIGNIFICANCE & MONTE CARLO", "1,000 simulated paths · Next 250 bets under your Kelly Cap")
+            SectionHeader("STATISTIKA VJEŠTINE I MONTE CARLO", "1.000 simuliranih putanja · Sljedećih 250 oklada uz tvoj Kelly limit")
 
             // Statistical Significance Card
             TerminalCard(containerColor = TerminalColors.SurfaceElevated, borderColor = sigColor.copy(alpha = 0.6f)) {
@@ -85,6 +85,28 @@ fun MonteCarloStatsSheet(
                             fontSize = 14.sp,
                             color = sigColor
                         )
+                    }
+                }
+                if (report.brierScore != null && report.calibrationSampleSize > 0) {
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = TerminalColors.Divider)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("BRIER CALIBRATION (${report.calibrationSampleSize})", fontSize = 9.sp, color = TerminalColors.TextSecondary)
+                            val brier = report.brierScore
+                            TabularText(
+                                String.format(Locale.US, "%.4f", brier),
+                                fontSize = 13.sp,
+                                color = if (brier < 0.22) TerminalColors.EvGreen else if (brier < 0.25) TerminalColors.SharpCyan else TerminalColors.MarginalAmber
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("LOG-LOSS (LOWER = BETTER)", fontSize = 9.sp, color = TerminalColors.TextSecondary)
+                            TabularText(
+                                report.logLoss?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
+                                fontSize = 13.sp,
+                                color = TerminalColors.TextPrimary
+                            )
+                        }
                     }
                 }
             }

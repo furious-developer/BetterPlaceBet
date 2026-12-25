@@ -12,6 +12,7 @@ import com.betterplacebet.data.repository.WalletRepository
 import com.betterplacebet.domain.model.AiProviderSettings
 import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.AppSettings
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.PortfolioSummary
 import com.betterplacebet.domain.model.QuotaStatus
@@ -239,6 +240,26 @@ class WalletSettingsViewModel(
         prefs.updateSettings { it.copy(biometricLockEnabled = enabled) }
         _uiState.value = _uiState.value.copy(
             statusMessage = if (enabled) "Samsung Biometric Lock enabled." else "Biometric Lock disabled."
+        )
+    }
+
+    fun toggleEnabledVenue(venue: BookmakerVenue) {
+        prefs.updateSettings { current ->
+            val updated = current.enabledVenues.toMutableSet()
+            if (venue in updated) {
+                if (updated.size > 1) updated.remove(venue)
+            } else {
+                updated.add(venue)
+            }
+            current.copy(enabledVenues = updated)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Aktivne kladionice ažurirane za preporuke.")
+    }
+
+    fun setIncludeEuSoftBooks(enabled: Boolean) {
+        prefs.updateSettings { it.copy(includeEuOddsApiSoftBooks = enabled) }
+        _uiState.value = _uiState.value.copy(
+            statusMessage = if (enabled) "EU Soft Odds API kladionice uključene u +EV preporuke." else "EU Soft kladionice isključene (samo tvoje odabrane kladionice)."
         )
     }
 

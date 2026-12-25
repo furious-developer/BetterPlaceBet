@@ -82,9 +82,9 @@ fun CalculatorsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("QUANT CALCULATORS", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
+                    Text("QUANT KALKULATORI", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = TerminalColors.TextSecondary)
+                        Icon(Icons.Default.Close, contentDescription = "Zatvori", tint = TerminalColors.TextSecondary)
                     }
                 }
 

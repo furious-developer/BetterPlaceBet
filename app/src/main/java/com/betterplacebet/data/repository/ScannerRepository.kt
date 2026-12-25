@@ -16,11 +16,13 @@ import com.betterplacebet.data.remote.OddsBookmakerDto
 import com.betterplacebet.data.remote.PolymarketClobService
 import com.betterplacebet.data.remote.PolymarketGammaService
 import com.betterplacebet.domain.math.BookmakerMarketQuote
+import com.betterplacebet.domain.math.PoissonDerivedOddsEngine
 import com.betterplacebet.domain.math.SharpConsensusEngine
 import com.betterplacebet.domain.model.AzuroMarketCard
 import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.BookmakerMatrixRow
 import com.betterplacebet.domain.model.DevigMethod
+import com.betterplacebet.domain.model.LeagueOption
 import com.betterplacebet.domain.model.LiveMatchInfo
 import com.betterplacebet.domain.model.LiveTapePoint
 import com.betterplacebet.domain.model.MarketFilter
@@ -69,6 +71,97 @@ class ScannerRepository(
 
     private val _azuroFeedNotice = MutableStateFlow<String?>(null)
     val azuroFeedNotice: StateFlow<String?> = _azuroFeedNotice.asStateFlow()
+
+    private val _dynamicLeagues = MutableStateFlow<Map<SportType, List<LeagueOption>>>(emptyMap())
+    val dynamicLeagues: StateFlow<Map<SportType, List<LeagueOption>>> = _dynamicLeagues.asStateFlow()
+
+    /** US-only domestic soft bookmakers unusable from Croatia/EU */
+    private val usOnlySoftBookKeys = setOf(
+        "draftkings", "fanduel", "betmgm", "williamhill_us", "caesars", "betrivers",
+        "espnbet", "fanatics", "bovada", "mybookieag", "hardrockbet", "fliff",
+        "ballybet", "betparx", "betus", "wynnbet", "superbook", "twinspires",
+        "unibet_us", "betfred", "pointsbetus", "foxbet", "barstool", "si_sportsbook"
+    )
+
+    /**
+     * Free (0 Odds API quota!) dynamic discovery of currently active leagues & tournaments
+     * (especially active ATP/WTA tennis tournaments so Tennis never hits 404 off-season).
+     */
+    suspend fun refreshActiveDynamicLeagues(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val apiKey = prefs.settings.value.oddsApiKey.trim()
+            if (apiKey.isBlank()) return@runCatching 0
+            val resp = oddsApiService.getActiveSports(apiKey)
+            if (!resp.isSuccessful) return@runCatching 0
+
+            val activeSports = resp.body().orEmpty().filter { it.active && !it.hasOutrights }
+            if (activeSports.isEmpty()) return@runCatching 0
+
+            val grouped = mutableMapOf<SportType, MutableList<LeagueOption>>()
+            SportType.entries.forEach { sp ->
+                grouped[sp] = sp.leagues.toMutableList()
+            }
+
+            for (dto in activeSports) {
+                val sportType = when {
+                    dto.key.startsWith("tennis_") -> SportType.TENNIS
+                    dto.key.startsWith("soccer_") -> SportType.FOOTBALL
+                    dto.key.startsWith("basketball_") -> SportType.NBA
+                    dto.key.startsWith("icehockey_") -> SportType.NHL
+                    dto.key.startsWith("americanfootball_") -> SportType.NFL
+                    else -> null
+                } ?: continue
+
+                val list = grouped.getOrPut(sportType) { mutableListOf() }
+                if (list.none { it.apiKey == dto.key }) {
+                    val espnGuess = when {
+                        dto.key.startsWith("tennis_atp_") -> "tennis/atp"
+                        dto.key.startsWith("tennis_wta_") -> "tennis/wta"
+                        dto.key == "soccer_uefa_europa_league" -> "soccer/uefa.europa"
+                        dto.key == "soccer_france_ligue_one" -> "soccer/fra.1"
+                        dto.key == "soccer_netherlands_eredivisie" -> "soccer/ned.1"
+                        dto.key == "soccer_portugal_primeira_liga" -> "soccer/por.1"
+                        else -> ""
+                    }
+                    val shortLbl = dto.title
+                        .replace("ATP ", "ATP ")
+                        .replace("WTA ", "WTA ")
+                        .take(12)
+                    list.add(
+                        LeagueOption(
+                            apiKey = dto.key,
+                            shortLabel = shortLbl,
+                            displayName = dto.title.ifBlank { dto.key },
+                            espnPath = espnGuess,
+                            isNicheOrSecondary = true
+                        )
+                    )
+                }
+            }
+
+            // For Tennis: keep only active tournaments at the top so off-season slams don't 404
+            val activeTennisKeys = activeSports.filter { it.key.startsWith("tennis_") }.map { it.key }.toSet()
+            if (activeTennisKeys.isNotEmpty()) {
+                val activeTennisOptions = grouped[SportType.TENNIS].orEmpty().filter { it.apiKey in activeTennisKeys }
+                if (activeTennisOptions.isNotEmpty()) {
+                    grouped[SportType.TENNIS] = activeTennisOptions.toMutableList()
+                    val currentTennisKey = prefs.settings.value.activeLeagueKeyFor(SportType.TENNIS)
+                    if (currentTennisKey !in activeTennisKeys) {
+                        val preferred = activeTennisOptions.firstOrNull { it.apiKey.startsWith("tennis_atp_") }
+                            ?: activeTennisOptions.first()
+                        prefs.updateSettings { s ->
+                            val updated = s.selectedLeagueKeys.toMutableMap()
+                            updated[SportType.TENNIS] = preferred.apiKey
+                            s.copy(selectedLeagueKeys = updated)
+                        }
+                    }
+                }
+            }
+
+            _dynamicLeagues.value = grouped.mapValues { (_, list) -> list.take(14) }
+            activeSports.size
+        }
+    }
 
     suspend fun refreshAzuroMarkets(
         sport: SportType?,
@@ -142,13 +235,14 @@ class ScannerRepository(
         } else {
             database.eventDao().observeEvents(sport.name, isProp)
         }
+        val liveAndAzuroFlow = combine(_liveScores, _azuroMarkets) { live, azuro -> live to azuro }
         return combine(
             eventsFlow,
             database.polymarketDao().observeAll(),
             database.watchlistDao().observeAll(),
-            _liveScores,
+            liveAndAzuroFlow,
             prefs.settings
-        ) { events, polyEntities, pinnedList, liveList, settings ->
+        ) { events, polyEntities, pinnedList, (liveList, azuroList), settings ->
             withContext(Dispatchers.Default) {
                 val polyCards = polyEntities.mapNotNull { mapPolymarketEntity(it) }
                 val pinnedIds = pinnedList.map { it.eventId }.toSet()
@@ -168,6 +262,7 @@ class ScannerRepository(
                         devigMethod = settings.devigMethod,
                         snapshotsByKey = snapshotsByKey,
                         polyCards = polyCards,
+                        azuroCards = azuroList,
                         liveInfo = matchedLive,
                         isPinned = entity.eventId in pinnedIds
                     )
@@ -489,7 +584,7 @@ class ScannerRepository(
         val devigMethod = prefs.settings.value.devigMethod
         val allCards = allCached.map { buildMatchCard(it, devigMethod, emptyMap(), emptyList(), null, false) }
 
-        // Enrich multi-leg batch parlay legs if present
+        // Enrich multi-leg batch parlay legs if present (direct Odds API first, then Dixon-Coles derived fallback!)
         val enrichedBatchLegs = if (ocr.batchLegs.isNotEmpty()) {
             ocr.batchLegs.map { leg ->
                 val legNorm = normalizeTeamString(leg.label)
@@ -500,7 +595,16 @@ class ScannerRepository(
                     val outNorm = normalizeTeamString(out.name)
                     legNorm.contains(outNorm) || tokensOverlap(outNorm, legNorm)
                 }
-                if (matchedOut != null) leg.copy(fairOdds = matchedOut.fairDecimalOdds) else leg
+                val derivedFair = if (matchedOut == null && matchedCard != null) {
+                    PoissonDerivedOddsEngine.deriveForCard(matchedCard)?.let { d ->
+                        PoissonDerivedOddsEngine.matchDerivedFairOddsForText(d, leg.label, leg.label)
+                    }
+                } else null
+                when {
+                    matchedOut != null -> leg.copy(fairOdds = matchedOut.fairDecimalOdds)
+                    derivedFair != null -> leg.copy(fairOdds = derivedFair)
+                    else -> leg
+                }
             }
         } else {
             emptyList()
@@ -527,7 +631,19 @@ class ScannerRepository(
                 batchLegs = enrichedBatchLegs
             )
         } else {
-            ocr.copy(autoMatchedEventTitle = matchedCard.matchTitle, batchLegs = enrichedBatchLegs)
+            val derivedFair = PoissonDerivedOddsEngine.deriveForCard(matchedCard)?.let { d ->
+                PoissonDerivedOddsEngine.matchDerivedFairOddsForText(d, ocr.market, ocr.selection)
+            }
+            if (derivedFair != null) {
+                ocr.copy(
+                    autoMatchedFairOdds = derivedFair,
+                    autoMatchedEventTitle = matchedCard.matchTitle,
+                    autoMatchedSharpSource = "${matchedCard.sharpSourceName} · Dixon-Coles",
+                    batchLegs = enrichedBatchLegs
+                )
+            } else {
+                ocr.copy(autoMatchedEventTitle = matchedCard.matchTitle, batchLegs = enrichedBatchLegs)
+            }
         }
     }
 
@@ -773,7 +889,8 @@ class ScannerRepository(
         snapshotsByKey: Map<String, List<OddsSnapshotEntity>>,
         polyCards: List<PolymarketEventCard>,
         liveInfo: LiveMatchInfo?,
-        isPinned: Boolean
+        isPinned: Boolean,
+        azuroCards: List<AzuroMarketCard> = _azuroMarkets.value
     ): MatchOddsCard {
         val bookmakers = runCatching {
             json.decodeFromString<List<OddsBookmakerDto>>(entity.rawBookmakersJson)
@@ -782,6 +899,10 @@ class ScannerRepository(
         val primarySharp = selectPrimarySharpBookmaker(bookmakers) ?: bookmakers.firstOrNull()
         val primarySharpTitle = primarySharp?.title ?: entity.sharpSourceName
         val matchedPoly = findMatchingPolymarket(entity.homeTeam, entity.awayTeam, polyCards)
+        val matchedAzuro = azuroCards.firstOrNull { az ->
+            teamsMatchQuery(entity.homeTeam, entity.awayTeam, normalizeTeamString(az.title))
+        }
+        val liveAzuroOutcomes = matchedAzuro?.takeIf { it.isLiveAzuroFeed }?.outcomes.orEmpty()
 
         val marketLines = mutableListOf<MarketLine>()
         val sharpBookSet = mutableSetOf<String>()
@@ -809,22 +930,31 @@ class ScannerRepository(
                         }?.price
                     }
                     if (alignedOdds.all { it != null && it > 1.001 }) {
+                        val updatedMs = (matchingMarket.lastUpdate ?: book.lastUpdate)?.let { ts ->
+                            runCatching { Instant.parse(ts).toEpochMilli() }.getOrNull()
+                        }
                         alignedQuotes.add(
                             BookmakerMarketQuote(
                                 bookmakerKey = book.key,
                                 bookmakerTitle = book.title,
-                                rawOdds = alignedOdds.filterNotNull()
+                                rawOdds = alignedOdds.filterNotNull(),
+                                lastUpdateEpochMs = updatedMs
                             )
                         )
                     }
                 }
 
                 val consensus = if (alignedQuotes.isNotEmpty()) {
-                    SharpConsensusEngine.computeConsensus(alignedQuotes, devigMethod)
+                    SharpConsensusEngine.computeConsensus(
+                        quotes = alignedQuotes,
+                        method = devigMethod,
+                        commenceTimeEpochMs = entity.commenceTimeEpochMs
+                    )
                 } else {
                     SharpConsensusEngine.computeConsensus(
-                        listOf(BookmakerMarketQuote(primarySharp.key, primarySharpTitle, outcomeGroup.map { it.price.coerceAtLeast(1.01) })),
-                        devigMethod
+                        quotes = listOf(BookmakerMarketQuote(primarySharp.key, primarySharpTitle, outcomeGroup.map { it.price.coerceAtLeast(1.01) })),
+                        method = devigMethod,
+                        commenceTimeEpochMs = entity.commenceTimeEpochMs
                     )
                 }
                 sharpBookSet.addAll(consensus.contributors)
@@ -832,32 +962,49 @@ class ScannerRepository(
                 val mappedOutcomes = outcomeGroup.mapIndexed { idx, out ->
                     val outKey = formatOutcomeKey(out.name, out.point, out.description)
                     val snapList = snapshotsByKey["${entity.eventId}|${primaryMarket.key}|$outKey"].orEmpty()
-                    val prevOdds = snapList
+                    val prevSnap = snapList
                         .dropLast(1)
                         .lastOrNull { kotlin.math.abs(it.rawOdds - out.price) >= 0.01 }
-                        ?.rawOdds
-                        ?: snapList.firstOrNull { kotlin.math.abs(it.rawOdds - out.price) >= 0.01 }?.rawOdds
+                        ?: snapList.firstOrNull { kotlin.math.abs(it.rawOdds - out.price) >= 0.01 }
+                    val prevOdds = prevSnap?.rawOdds
+                    val steamVelocityPctPerHour = if (prevSnap != null && prevSnap.rawOdds > 1.01) {
+                        val elapsedHours = ((entity.fetchedAtEpochMs - prevSnap.recordedAtEpochMs) / 3_600_000.0).coerceAtLeast(0.15)
+                        val dropPct = ((prevSnap.rawOdds - out.price) / prevSnap.rawOdds) * 100.0
+                        if (dropPct > 0.5) dropPct / elapsedHours else null
+                    } else null
 
+                    // Filter out US-only books so Croatian/EU users only see accessible soft/crypto quotes
                     var bestSoftOdds: Double? = null
                     var bestSoftBook: String? = null
-                    bookmakers.filter { it.key != primarySharp.key }.forEach { otherBook ->
-                        otherBook.markets.firstOrNull { it.key == primaryMarket.key }?.outcomes?.firstOrNull { cand ->
-                            cand.name.equals(out.name, ignoreCase = true) &&
-                                cand.point == out.point &&
-                                cand.description == out.description
-                        }?.let { cand ->
-                            if (cand.price > (bestSoftOdds ?: 0.0)) {
-                                bestSoftOdds = cand.price
-                                bestSoftBook = otherBook.title
+                    var bestSoftBookKey: String? = null
+                    bookmakers
+                        .filter { it.key != primarySharp.key && it.key.lowercase() !in usOnlySoftBookKeys }
+                        .forEach { otherBook ->
+                            otherBook.markets.firstOrNull { it.key == primaryMarket.key }?.outcomes?.firstOrNull { cand ->
+                                cand.name.equals(out.name, ignoreCase = true) &&
+                                    cand.point == out.point &&
+                                    cand.description == out.description
+                            }?.let { cand ->
+                                if (cand.price > (bestSoftOdds ?: 0.0)) {
+                                    bestSoftOdds = cand.price
+                                    bestSoftBook = otherBook.title
+                                    bestSoftBookKey = otherBook.key
+                                }
                             }
                         }
-                    }
 
                     val polyMatch = matchedPoly?.outcomes?.firstOrNull { po ->
                         val outNorm = normalizeTeamString(out.name)
                         val poNorm = normalizeTeamString(po.label)
                         outNorm.contains(poNorm) || poNorm.contains(outNorm) || tokensOverlap(outNorm, poNorm)
                     }
+
+                    val azuroMatch = matchAzuroOutcome(
+                        marketKey = primaryMarket.key,
+                        outcomeName = out.name,
+                        point = out.point,
+                        azuroOutcomes = liveAzuroOutcomes
+                    )
 
                     val displayName = buildString {
                         if (!out.description.isNullOrBlank()) append("${out.description} ")
@@ -878,9 +1025,15 @@ class ScannerRepository(
                         previousSharpOdds = prevOdds,
                         bestSoftOdds = bestSoftOdds,
                         bestSoftBookmaker = bestSoftBook,
+                        bestSoftBookmakerKey = bestSoftBookKey,
                         polymarketPrice = polyMatch?.effectiveFillPrice,
                         polymarketDecimalOdds = polyMatch?.effectiveFillDecimalOdds,
+                        azuroDecimalOdds = azuroMatch?.decimalOdds,
+                        azuroOutcomeId = azuroMatch?.outcomeId,
+                        azuroConditionId = azuroMatch?.conditionId,
                         consensusConfidence = consensus.confidenceScore,
+                        consensusDispersionStdDev = consensus.dispersionStdDev,
+                        steamVelocityPctPerHour = steamVelocityPctPerHour,
                         sharpContributors = consensus.contributors
                     )
                 }
@@ -893,13 +1046,138 @@ class ScannerRepository(
                         overroundPercent = consensus.weightedOverroundPercent,
                         devigMethod = devigMethod,
                         consensusConfidence = consensus.confidenceScore,
+                        consensusDispersionStdDev = consensus.dispersionStdDev,
                         sharpSourcesLabel = consensus.contributors.take(3).joinToString(" + ")
                     )
                 )
             }
         }
 
-        val polyArbPct = computePolymarketArbPercent(marketLines, matchedPoly)
+        // Phase 2: Auto-derive BTTS & Double Chance fair lines via league-calibrated Dixon-Coles
+        // whenever live Azuro quotes exist for those markets (0 extra API calls -> surfaces +EV in TopPicks!)
+        val sportType = runCatching { SportType.valueOf(entity.sport) }.getOrDefault(SportType.FOOTBALL)
+        if (sportType == SportType.FOOTBALL && liveAzuroOutcomes.isNotEmpty()) {
+            val h2h3 = marketLines.firstOrNull { it.marketKey == "h2h" && it.outcomes.size == 3 }
+            if (h2h3 != null) {
+                val homeOut = h2h3.outcomes.firstOrNull { it.name.contains(entity.homeTeam, true) } ?: h2h3.outcomes[0]
+                val drawOut = h2h3.outcomes.firstOrNull { it.name.contains("draw", true) || it.name.equals("x", true) } ?: h2h3.outcomes[1]
+                val awayOut = h2h3.outcomes.firstOrNull { it.name.contains(entity.awayTeam, true) } ?: h2h3.outcomes[2]
+                val pOver25 = marketLines.firstOrNull { m -> m.marketKey == "totals" && m.outcomes.any { it.point == 2.5 } }
+                    ?.outcomes?.firstOrNull { it.name.contains("over", true) && it.point == 2.5 }?.fairProbability
+
+                val derived = PoissonDerivedOddsEngine.deriveFrom1x2AndTotals(
+                    pHome = homeOut.fairProbability,
+                    pDraw = drawOut.fairProbability,
+                    pAway = awayOut.fairProbability,
+                    pOver25 = pOver25,
+                    leagueName = entity.leagueName
+                )
+                val derivedConf = (h2h3.consensusConfidence * 0.90).coerceIn(0.45, 0.92)
+
+                // BTTS on Azuro (outcomeIds 27 / 28)
+                val azBttsYes = liveAzuroOutcomes.firstOrNull { it.outcomeId == "27" || normalizeTeamString(it.label).contains("btts yes") }
+                val azBttsNo = liveAzuroOutcomes.firstOrNull { it.outcomeId == "28" || normalizeTeamString(it.label).contains("btts no") }
+                if (azBttsYes != null || azBttsNo != null) {
+                    val bttsOutcomes = listOf(
+                        OutcomeOdds(
+                            name = "BTTS Yes",
+                            sharpRawOdds = derived.bttsYesFairOdds,
+                            sharpBookmaker = "Dixon-Coles (${derived.calibratedLeagueLabel})",
+                            fairProbability = 1.0 / derived.bttsYesFairOdds,
+                            fairDecimalOdds = derived.bttsYesFairOdds,
+                            azuroDecimalOdds = azBttsYes?.decimalOdds,
+                            azuroOutcomeId = azBttsYes?.outcomeId,
+                            azuroConditionId = azBttsYes?.conditionId,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev
+                        ),
+                        OutcomeOdds(
+                            name = "BTTS No",
+                            sharpRawOdds = derived.bttsNoFairOdds,
+                            sharpBookmaker = "Dixon-Coles (${derived.calibratedLeagueLabel})",
+                            fairProbability = 1.0 / derived.bttsNoFairOdds,
+                            fairDecimalOdds = derived.bttsNoFairOdds,
+                            azuroDecimalOdds = azBttsNo?.decimalOdds,
+                            azuroOutcomeId = azBttsNo?.outcomeId,
+                            azuroConditionId = azBttsNo?.conditionId,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev
+                        )
+                    )
+                    marketLines.add(
+                        MarketLine(
+                            marketKey = "derived_btts",
+                            marketLabel = "BTTS (Poisson)",
+                            outcomes = bttsOutcomes,
+                            overroundPercent = h2h3.overroundPercent,
+                            devigMethod = devigMethod,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev,
+                            sharpSourcesLabel = "Dixon-Coles · ${h2h3.sharpSourcesLabel}"
+                        )
+                    )
+                }
+
+                // Double Chance on Azuro (outcomeIds 10001 / 10002 / 10003)
+                val az1x = liveAzuroOutcomes.firstOrNull { it.outcomeId == "10001" || normalizeTeamString(it.label) == "1x" }
+                val az12 = liveAzuroOutcomes.firstOrNull { it.outcomeId == "10002" || normalizeTeamString(it.label) == "12" }
+                val azX2 = liveAzuroOutcomes.firstOrNull { it.outcomeId == "10003" || normalizeTeamString(it.label) == "x2" }
+                if (az1x != null || az12 != null || azX2 != null) {
+                    val dcOutcomes = listOf(
+                        OutcomeOdds(
+                            name = "1X (Home/Draw)",
+                            sharpRawOdds = derived.doubleChance1XFairOdds,
+                            sharpBookmaker = "Dixon-Coles",
+                            fairProbability = 1.0 / derived.doubleChance1XFairOdds,
+                            fairDecimalOdds = derived.doubleChance1XFairOdds,
+                            azuroDecimalOdds = az1x?.decimalOdds,
+                            azuroOutcomeId = az1x?.outcomeId,
+                            azuroConditionId = az1x?.conditionId,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev
+                        ),
+                        OutcomeOdds(
+                            name = "X2 (Draw/Away)",
+                            sharpRawOdds = derived.doubleChanceX2FairOdds,
+                            sharpBookmaker = "Dixon-Coles",
+                            fairProbability = 1.0 / derived.doubleChanceX2FairOdds,
+                            fairDecimalOdds = derived.doubleChanceX2FairOdds,
+                            azuroDecimalOdds = azX2?.decimalOdds,
+                            azuroOutcomeId = azX2?.outcomeId,
+                            azuroConditionId = azX2?.conditionId,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev
+                        ),
+                        OutcomeOdds(
+                            name = "12 (No Draw)",
+                            sharpRawOdds = derived.doubleChance12FairOdds,
+                            sharpBookmaker = "Dixon-Coles",
+                            fairProbability = 1.0 / derived.doubleChance12FairOdds,
+                            fairDecimalOdds = derived.doubleChance12FairOdds,
+                            azuroDecimalOdds = az12?.decimalOdds,
+                            azuroOutcomeId = az12?.outcomeId,
+                            azuroConditionId = az12?.conditionId,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev
+                        )
+                    )
+                    marketLines.add(
+                        MarketLine(
+                            marketKey = "derived_dc",
+                            marketLabel = "Double Chance (Poisson)",
+                            outcomes = dcOutcomes,
+                            overroundPercent = h2h3.overroundPercent,
+                            devigMethod = devigMethod,
+                            consensusConfidence = derivedConf,
+                            consensusDispersionStdDev = h2h3.consensusDispersionStdDev,
+                            sharpSourcesLabel = "Dixon-Coles · ${h2h3.sharpSourcesLabel}"
+                        )
+                    )
+                }
+            }
+        }
+
+        val polyArbPct = computeCrossVenueArbPercent(marketLines, matchedPoly, matchedAzuro)
         val sharpHeaderLabel = if (sharpBookSet.size > 1) {
             sharpBookSet.take(2).joinToString(" + ")
         } else {
@@ -939,13 +1217,18 @@ class ScannerRepository(
                     rows.add(BookmakerMatrixRow("Polymarket CLOB", false, polyAligned, bestEv, bestEv >= 2.5))
                 }
             }
+            if (matchedAzuro != null && matchedAzuro.isLiveAzuroFeed) {
+                val azAligned = h2hConsensus.outcomes.map { it.azuroDecimalOdds ?: 0.0 }
+                if (azAligned.any { it > 1.0 }) {
+                    val bestEv = azAligned.mapIndexed { idx, odd ->
+                        if (odd > 1.0) (h2hConsensus.outcomes[idx].fairProbability * odd - 1.0) * 100.0 else -100.0
+                    }.maxOrNull() ?: -100.0
+                    rows.add(BookmakerMatrixRow("Azuro Polygon (0%)", false, azAligned, bestEv, bestEv >= 2.5))
+                }
+            }
             rows.sortedByDescending { it.bestEvVsConsensusPercent }
         } else {
             emptyList()
-        }
-
-        val matchedAzuro = _azuroMarkets.value.firstOrNull { az ->
-            teamsMatchQuery(entity.homeTeam, entity.awayTeam, normalizeTeamString(az.title))
         }
 
         return MatchOddsCard(
@@ -968,18 +1251,87 @@ class ScannerRepository(
         )
     }
 
-    private fun computePolymarketArbPercent(
+    private fun matchAzuroOutcome(
+        marketKey: String,
+        outcomeName: String,
+        point: Double?,
+        azuroOutcomes: List<com.betterplacebet.domain.model.AzuroOutcome>
+    ): com.betterplacebet.domain.model.AzuroOutcome? {
+        if (azuroOutcomes.isEmpty()) return null
+        val outNorm = normalizeTeamString(outcomeName)
+        return when (marketKey) {
+            "h2h" -> {
+                if (outNorm == "draw" || outNorm == "tie" || outNorm == "x") {
+                    azuroOutcomes.firstOrNull {
+                        val lbl = normalizeTeamString(it.label)
+                        lbl.contains("draw") || lbl == "x" || it.outcomeId == "30" || it.outcomeId == "2"
+                    }
+                } else {
+                    azuroOutcomes.firstOrNull { ao ->
+                        val aoNorm = normalizeTeamString(ao.label)
+                        aoNorm.isNotBlank() &&
+                            !aoNorm.contains("draw") &&
+                            !aoNorm.contains("over") &&
+                            !aoNorm.contains("under") &&
+                            !aoNorm.contains("btts") &&
+                            (outNorm.contains(aoNorm) || aoNorm.contains(outNorm) || tokensOverlap(outNorm, aoNorm))
+                    }
+                }
+            }
+            "totals" -> {
+                if (point == 2.5) {
+                    val isOver = outNorm.contains("over")
+                    val isUnder = outNorm.contains("under")
+                    azuroOutcomes.firstOrNull { ao ->
+                        val lbl = normalizeTeamString(ao.label)
+                        (isOver && (ao.outcomeId == "21" || (lbl.contains("over") && lbl.contains("2 5")))) ||
+                            (isUnder && (ao.outcomeId == "22" || (lbl.contains("under") && lbl.contains("2 5"))))
+                    }
+                } else null
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Detects 2-way AND 3-way cross-venue arbitrages across Polymarket, Azuro Live, and Sharp/EU quotes.
+     */
+    private fun computeCrossVenueArbPercent(
         markets: List<MarketLine>,
-        poly: PolymarketEventCard?
+        poly: PolymarketEventCard?,
+        azuro: AzuroMarketCard?
     ): Double? {
-        if (poly == null) return null
-        val h2h = markets.firstOrNull { it.marketKey == "h2h" && it.outcomes.size == 2 } ?: return null
-        val o1 = h2h.outcomes[0]
-        val o2 = h2h.outcomes[1]
-        val best1 = maxOf(o1.sharpRawOdds, o1.bestSoftOdds ?: 0.0, o1.polymarketDecimalOdds ?: 0.0)
-        val best2 = maxOf(o2.sharpRawOdds, o2.bestSoftOdds ?: 0.0, o2.polymarketDecimalOdds ?: 0.0)
-        val invSum = (1.0 / best1) + (1.0 / best2)
-        return if (invSum < 1.0) ((1.0 / invSum) - 1.0) * 100.0 else null
+        if (poly == null && (azuro == null || !azuro.isLiveAzuroFeed)) return null
+        var bestArb: Double? = null
+        for (market in markets) {
+            if (market.outcomes.size !in 2..3) continue
+            // Require at least one leg to come from Polymarket or live Azuro to qualify as cross-venue crypto arb
+            val hasCryptoLeg = market.outcomes.any { it.polymarketDecimalOdds != null || it.azuroDecimalOdds != null }
+            if (!hasCryptoLeg) continue
+
+            var invSum = 0.0
+            var valid = true
+            for (o in market.outcomes) {
+                val bestOdd = maxOf(
+                    o.sharpRawOdds,
+                    o.bestSoftOdds ?: 0.0,
+                    o.polymarketDecimalOdds ?: 0.0,
+                    o.azuroDecimalOdds ?: 0.0
+                )
+                if (bestOdd <= 1.01) {
+                    valid = false
+                    break
+                }
+                invSum += 1.0 / bestOdd
+            }
+            if (valid && invSum < 0.997) {
+                val arbPct = ((1.0 / invSum) - 1.0) * 100.0
+                if (bestArb == null || arbPct > bestArb) {
+                    bestArb = arbPct
+                }
+            }
+        }
+        return bestArb
     }
 
     private fun findMatchingPolymarket(

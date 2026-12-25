@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -61,7 +62,10 @@ import com.betterplacebet.ui.components.TerminalCard
 import com.betterplacebet.ui.theme.TerminalColors
 
 @Composable
-fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
+fun AiAssistantScreen(
+    viewModel: AiAssistantViewModel,
+    onBack: (() -> Unit)? = null
+) {
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val messages by viewModel.messages.collectAsState()
@@ -89,18 +93,26 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
             .fillMaxSize()
             .background(TerminalColors.Bg)
     ) {
-        // Top Bar with Quick Provider/Model Switcher Chip
+        // Top Bar with Optional Back Button (Overlay Mode) & Quick Provider/Model Switcher
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TerminalColors.Surface)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("AI MATCH ANALYST", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
-                Text("Structured Value vs. Efficiency Thesis", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Natrag", tint = TerminalColors.TextPrimary, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("AI ANALITIČAR", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.SharpCyan)
+                    Text("Vrijednost (+EV) vs. efikasnost tržišta", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Surface(
@@ -149,9 +161,9 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
             )
             Text(
                 text = if (liveSearchActive) {
-                    "Live Web Search Grounding ACTIVE — injuries & starting lineups verified."
+                    "Live Web pretraga AKTIVNA — ozljede i sastavi se provjeravaju uživo."
                 } else {
-                    "Live Web Search OFF/Unavailable on ${activeProvider.displayName} — injuries & lineups NOT live-verified."
+                    "Live Web pretraga ISKLJUČENA na ${activeProvider.displayName} — ozljede nisu provjerene uživo."
                 },
                 fontSize = 11.sp,
                 color = if (liveSearchActive) TerminalColors.EvGreen else TerminalColors.MarginalAmber
@@ -172,11 +184,11 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("MATCH CONTEXT LOADED", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
+                    Text("UČITAN KONTEKST UTAKMICE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
                     Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TerminalColors.TextPrimary)
                 }
                 IconButton(onClick = viewModel::switchToStandalone, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Context", tint = TerminalColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Zatvori kontekst", tint = TerminalColors.TextSecondary, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -197,10 +209,10 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
             if (messages.isEmpty()) {
                 item {
                     TerminalCard(containerColor = TerminalColors.SurfaceElevated) {
-                        Text("TWO-SIDED QUANTITATIVE PROTOCOL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
+                        Text("DVOSTRANI KVANTITATIVNI PROTOKOL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Every match breakdown renders into two color-coded cards: Emerald (Why Value Might Exist) vs. Amber/Red (Key Risks / Why the Line Could Be Efficient). Never blind picks.",
+                            "Svaka analiza utakmice razdvaja argumente u dvije kartice: Smaragdna (Zašto vrijednost postoji) vs. Jantarna/Crvena (Ključni rizici i efikasnost linije). Bez slijepog pogađanja.",
                             fontSize = 12.sp,
                             color = TerminalColors.TextSecondary
                         )
@@ -214,7 +226,7 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TerminalColors.EvGreen)
-                        Text("Analyzing market structure via ${activeProvider.displayName}...", fontSize = 12.sp, color = TerminalColors.TextSecondary)
+                        Text("Analiziram tržište (${activeProvider.displayName})...", fontSize = 12.sp, color = TerminalColors.TextSecondary)
                     }
                 }
             }
@@ -223,16 +235,16 @@ fun AiAssistantScreen(viewModel: AiAssistantViewModel) {
         // Quick Prompt Chips
         val quickPrompts = if (uiState.matchContextTitle != null) {
             listOf(
-                "Analyze value vs efficiency for this match",
-                "Verify latest injuries, rest & starting lineups",
-                "Explain sharp consensus steam & Polymarket gap",
-                "Is this viable on SuperSport/Favbet after HR tax?"
+                "Analiziraj vrijednost vs. efikasnost ove utakmice",
+                "Provjeri svježe ozljede, umor i početne sastave",
+                "Objasni kretanje sharp kvota i razliku na Polymarketu/Azuru",
+                "Isplati li se odigrati na SuperSport/Favbet nakon HR poreza?"
             )
         } else {
             listOf(
-                "Explain Shin vs Power devigging for props",
-                "Min raw odds needed to beat HR 5% MT + 10% tax",
-                "When to split a SuperSport slip below €1,500 winnings"
+                "Objasni razliku između Shin i Power deviga",
+                "Minimalna kvota za +EV na SuperSportu uz 5% MT i 10% poreza",
+                "Kada podijeliti listić ispod €1.500 dobitka zbog poreza?"
             )
         }
 

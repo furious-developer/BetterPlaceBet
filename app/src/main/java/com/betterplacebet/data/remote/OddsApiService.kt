@@ -41,7 +41,23 @@ data class OddsEventDto(
     val bookmakers: List<OddsBookmakerDto> = emptyList()
 )
 
+@Serializable
+data class OddsSportDto(
+    val key: String = "",
+    val group: String = "",
+    val title: String = "",
+    val description: String = "",
+    val active: Boolean = false,
+    @SerialName("has_outrights") val hasOutrights: Boolean = false
+)
+
 interface OddsApiService {
+    /** Free endpoint on The Odds API (consumes 0 monthly quota!) */
+    @GET("sports")
+    suspend fun getActiveSports(
+        @Query("apiKey") apiKey: String
+    ): Response<List<OddsSportDto>>
+
     @GET("sports/{sport}/odds")
     suspend fun getSportOdds(
         @Path("sport") sportKey: String,

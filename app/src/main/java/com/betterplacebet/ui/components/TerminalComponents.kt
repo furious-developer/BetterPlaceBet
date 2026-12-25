@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -55,44 +58,44 @@ import java.util.Locale
 @Composable
 fun TerminalCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = TerminalColors.Border,
+    borderColor: Color = TerminalColors.BorderSubtle,
     containerColor: Color = TerminalColors.Surface,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        border = BorderStroke(0.75.dp, borderColor)
+        border = BorderStroke(0.65.dp, borderColor)
     ) {
         Column(
-            modifier = Modifier.padding(13.dp),
+            modifier = Modifier.padding(16.dp),
             content = content
         )
     }
 }
 
 /**
- * Ambient-glow hero card for Portfolio & Bankroll dashboards (Phantom / TradingView style).
+ * Luxury metal/carbon hero card (Revolut Ultra / Private Bank style).
  */
 @Composable
 fun HeroTerminalCard(
     modifier: Modifier = Modifier,
-    glowColor: Color = TerminalColors.HeroGlowTop,
-    borderColor: Color = TerminalColors.EvGreen.copy(alpha = 0.35f),
+    glowColor: Color = TerminalColors.HeroGlowGold,
+    borderColor: Color = TerminalColors.ChampagneGold.copy(alpha = 0.25f),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(glowColor, TerminalColors.Surface, TerminalColors.Surface)
                 )
             )
-            .border(0.8.dp, borderColor, RoundedCornerShape(16.dp))
-            .padding(14.dp)
+            .border(0.75.dp, borderColor, RoundedCornerShape(22.dp))
+            .padding(18.dp)
     ) {
         Column(content = content)
     }
@@ -397,16 +400,183 @@ fun ExposureSegmentedBar(
         Spacer(Modifier.height(4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                text = "Open ${String.format(Locale.US, "%.1f", openPct)}%",
+                text = "Otvoreno ${String.format(Locale.US, "%.1f", openPct)}%",
                 fontSize = 10.sp,
                 color = barColor,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Portfolio Cap ${String.format(Locale.US, "%.0f", capPct)}%",
+                text = "Limit portfelja ${String.format(Locale.US, "%.0f", capPct)}%",
                 fontSize = 10.sp,
                 color = TerminalColors.SharpCyan
             )
+        }
+    }
+}
+
+/**
+ * Standardizirana gornja traka za sve tabove — Pro Obsidian Terminal.
+ */
+@Composable
+fun TerminalTopBar(
+    title: String,
+    subtitle: String? = null,
+    titleColor: Color = TerminalColors.TextPrimary,
+    leadingBadge: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Column(modifier = Modifier.fillMaxWidth().background(TerminalColors.Bg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = title,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 11.sp,
+                            color = TerminalColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                leadingBadge?.invoke()
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                content = actions
+            )
+        }
+    }
+}
+
+/**
+ * Čisti tamni segmentirani prebacivač (Carbon & Champagne).
+ */
+@Composable
+fun SegmentedPillBar(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = TerminalColors.TextPrimary
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(TerminalColors.Surface)
+            .border(0.6.dp, TerminalColors.BorderSubtle, RoundedCornerShape(12.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) TerminalColors.SurfaceHighlight else Color.Transparent)
+                    .clickable { onSelect(idx) }
+                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) accentColor else TerminalColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Elegantna donja traka za aktivni Azuro listić — vidljiva samo kad je dodan ≥1 par.
+ */
+@Composable
+fun AzuroFloatingDock(
+    legCount: Int,
+    combinedOdds: Double,
+    onOpenSlip: () -> Unit,
+    onClearSlip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(TerminalColors.DockSurface)
+            .border(0.8.dp, TerminalColors.EvGreen.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenSlip)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(TerminalColors.EvGreen)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "$legCount",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF03170F)
+                )
+            }
+            Column {
+                Text(
+                    text = "Azuro listić · 0% poreza",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TerminalColors.TextPrimary
+                )
+                TabularText(
+                    text = "Ukupni tečaj ${formatOdds(combinedOdds)}",
+                    fontSize = 12.sp,
+                    color = TerminalColors.EvGreenBright
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Otvori",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = TerminalColors.ChampagneGold
+            )
+            IconButton(onClick = onClearSlip, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Isprazni listić", tint = TerminalColors.TextMuted, modifier = Modifier.size(16.dp))
+            }
         }
     }
 }
@@ -444,10 +614,10 @@ fun EquityAndClvChart(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("EQUITY vs. EXPECTED CLV CURVE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextSecondary)
+            Text("KRIVULJA PROFITA vs. OČEKIVANI CLV", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("● Realized P/L", fontSize = 10.sp, color = plLineColor, fontWeight = FontWeight.SemiBold)
-                Text("┄ Expected CLV", fontSize = 10.sp, color = TerminalColors.SharpCyan, fontWeight = FontWeight.SemiBold)
+                Text("● Ostvareni P/L", fontSize = 10.sp, color = plLineColor, fontWeight = FontWeight.SemiBold)
+                Text("┄ Očekivani CLV", fontSize = 10.sp, color = TerminalColors.SharpCyan, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -462,7 +632,7 @@ fun EquityAndClvChart(
         ) {
             if (chronological.isEmpty()) {
                 Text(
-                    text = "Log & settle bets to plot your P/L vs. Expected CLV curve",
+                    text = "Spremi i zaključi oklade za prikaz krivulje profita i CLV-a",
                     fontSize = 11.sp,
                     color = TerminalColors.TextMuted,
                     modifier = Modifier.align(Alignment.Center)

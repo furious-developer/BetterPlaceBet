@@ -61,9 +61,15 @@ data class OutcomeOdds(
     val previousSharpOdds: Double? = null,
     val bestSoftOdds: Double? = null,
     val bestSoftBookmaker: String? = null,
+    val bestSoftBookmakerKey: String? = null,
     val polymarketPrice: Double? = null,
     val polymarketDecimalOdds: Double? = null,
+    val azuroDecimalOdds: Double? = null,
+    val azuroOutcomeId: String? = null,
+    val azuroConditionId: String? = null,
     val consensusConfidence: Double = 1.0,
+    val consensusDispersionStdDev: Double = 0.0,
+    val steamVelocityPctPerHour: Double? = null,
     val sharpContributors: List<String> = emptyList()
 ) {
     val lineMovementDirection: Int
@@ -87,6 +93,7 @@ data class MarketLine(
     val overroundPercent: Double,
     val devigMethod: DevigMethod,
     val consensusConfidence: Double = 1.0,
+    val consensusDispersionStdDev: Double = 0.0,
     val sharpSourcesLabel: String = ""
 )
 
@@ -109,7 +116,47 @@ data class DerivedFootballMarkets(
     val homeOver15FairOdds: Double,
     val awayOver05FairOdds: Double,
     val awayOver15FairOdds: Double,
-    val topCorrectScores: List<Pair<String, Double>>
+    val topCorrectScores: List<Pair<String, Double>>,
+    val calibratedLeagueLabel: String = "Default (2.65)",
+    val appliedRho: Double = -0.06
+)
+
+@Serializable
+data class DerivedAltOutcome(
+    val marketLabel: String,
+    val selectionLabel: String,
+    val fairProbability: Double,
+    val fairDecimalOdds: Double
+)
+
+@Serializable
+data class DerivedAltLines(
+    val sport: SportType,
+    val modelLabel: String,
+    val impliedHomeScore: Double,
+    val impliedAwayScore: Double,
+    val altSpreads: List<DerivedAltOutcome>,
+    val altTotals: List<DerivedAltOutcome>,
+    val teamTotals: List<DerivedAltOutcome>
+)
+
+@Serializable
+data class LiveInPlayProjection(
+    val sport: SportType,
+    val elapsedLabel: String,
+    val remainingFraction: Double,
+    val homeWinProb: Double,
+    val drawProb: Double?, // Non-null for 3-way Football
+    val awayWinProb: Double,
+    val homeFairOdds: Double,
+    val drawFairOdds: Double?,
+    val awayFairOdds: Double,
+    val projectedTotalRemaining: Double,
+    val overNext05FairOdds: Double? = null,
+    val overNext15FairOdds: Double? = null,
+    val momentumNoteHr: String = "",
+    val redCardNoteHr: String? = null,
+    val hedgeOrValueSignalHr: String? = null
 )
 
 @Serializable
@@ -138,7 +185,29 @@ data class MonteCarloReport(
     val expectedMaxDrawdownPercent: Double,
     val p5Curve: List<Double>,
     val medianCurve: List<Double>,
-    val p95Curve: List<Double>
+    val p95Curve: List<Double>,
+    val brierScore: Double? = null,
+    val logLoss: Double? = null,
+    val calibrationSampleSize: Int = 0
+)
+
+@Serializable
+data class NicheEdgeStat(
+    val label: String,
+    val sampleSize: Int,
+    val avgClvPercent: Double,
+    val shrunkClvPercent: Double,
+    val roiPercent: Double
+)
+
+@Serializable
+data class PersonalEdgeProfile(
+    val totalClvBets: Int = 0,
+    val brierScore: Double? = null,
+    val logLoss: Double? = null,
+    val calibrationSampleSize: Int = 0,
+    val bySport: Map<SportType, NicheEdgeStat> = emptyMap(),
+    val byVenue: Map<BookmakerVenue, NicheEdgeStat> = emptyMap()
 )
 
 @Serializable
@@ -196,17 +265,50 @@ data class TopRecommendedPick(
     val marketLabel: String,
     val recommendedSelection: String,
     val badgeLabel: String,
-    val badgeType: String, // "ARB", "EV", "STEAM", "SHARP"
+    val badgeType: String, // "ARB", "EV", "STEAM", "WATCHLIST"
+    val isActionable: Boolean = true,
+    val bestVenue: BookmakerVenue? = null,
+    val bestVenueLabel: String = "",
     val fairDecimalOdds: Double,
     val referenceOdds: Double,
     val minEvOddsCrypto: Double,
     val minEvOddsHrNet: Double,
     val evPercentCrypto: Double?,
+    val netEvPercent: Double? = null,
+    val recommendedStakeEur: Double = 0.0,
     val confidencePercent: Int,
+    val dispersionPercent: Double = 0.0,
+    val hasExistingExposureWarning: Boolean = false,
+    val personalEdgeNoteHr: String? = null,
+    val azuroConditionId: String? = null,
+    val azuroOutcomeId: String? = null,
     val reasonHr: String,
     val commenceTimeEpochMs: Long,
     val isLive: Boolean = false
 )
+
+@Serializable
+data class SuggestedCombo(
+    val legs: List<TopRecommendedPick>,
+    val venue: BookmakerVenue,
+    val combinedOdds: Double,
+    val combinedFairOdds: Double,
+    val comboNetEvPercent: Double,
+    val singlesAvgEvPercent: Double,
+    val comboBeatsSingles: Boolean,
+    val recommendedStakeEur: Double,
+    val summaryHr: String
+)
+
+@Serializable
+data class TopPicksBundle(
+    val playNow: List<TopRecommendedPick> = emptyList(),
+    val watchlist: List<TopRecommendedPick> = emptyList(),
+    val suggestedCombo: SuggestedCombo? = null,
+    val simultaneousKellyScaleApplied: Double = 1.0
+) {
+    val isEmpty: Boolean get() = playNow.isEmpty() && watchlist.isEmpty()
+}
 
 @Serializable
 data class AutoSettleCandidate(
@@ -242,6 +344,8 @@ data class MatchOddsCard(
             markets.any { m ->
                 m.outcomes.any { o ->
                     o.isSteamMove ||
+                        (o.azuroDecimalOdds != null && (o.fairProbability * o.azuroDecimalOdds - 1.0) > 0.01) ||
+                        (o.polymarketDecimalOdds != null && (o.fairProbability * o.polymarketDecimalOdds - 1.0) > 0.01) ||
                         (o.bestSoftOdds != null && (o.fairProbability * o.bestSoftOdds - 1.0) > 0.01)
                 }
             }
@@ -595,6 +699,13 @@ data class AppSettings(
     val backgroundScanIntervalMinutes: Int = 60,
     val backgroundScanSport: SportType = SportType.FOOTBALL,
     val backgroundScanMinEvPercent: Double = 3.0,
+    val enabledVenues: Set<BookmakerVenue> = setOf(
+        BookmakerVenue.AZURO,
+        BookmakerVenue.POLYMARKET,
+        BookmakerVenue.SUPERSPORT,
+        BookmakerVenue.FAVBET
+    ),
+    val includeEuOddsApiSoftBooks: Boolean = false,
     val providers: Map<AiProviderType, AiProviderSettings> = AiProviderType.entries.associateWith {
         AiProviderSettings(providerType = it)
     }

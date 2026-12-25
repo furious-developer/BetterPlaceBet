@@ -25,6 +25,7 @@ import com.betterplacebet.ui.screens.scanner.ScannerViewModel
 import com.betterplacebet.ui.screens.settings.WalletSettingsViewModel
 import com.betterplacebet.ui.screens.tracker.BetTrackerViewModel
 import com.betterplacebet.worker.BackgroundScannerScheduler
+import com.betterplacebet.worker.PreKickoffClvWorker
 import com.betterplacebet.worker.ValueScannerWorker
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -132,9 +133,10 @@ val appModule = module {
     // WorkManager
     single { BackgroundScannerScheduler(androidContext()) }
     worker { ValueScannerWorker(androidContext(), get(), get(), get()) }
+    worker { PreKickoffClvWorker(androidContext(), get(), get(), get()) }
 
     // ViewModels
-    viewModel { ScannerViewModel(get(), get(), get(), get(), get()) }
+    viewModel { ScannerViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { AiAssistantViewModel(get(), get()) }
     viewModel { BetTrackerViewModel(get(), get(), get(), get()) }
     viewModel { WalletSettingsViewModel(get(), get(), get(), get(), get(), get()) }

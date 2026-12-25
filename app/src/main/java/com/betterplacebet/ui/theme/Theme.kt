@@ -11,55 +11,69 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Obsidian Terminal v3.1 — Institutional Signal-Only Color System.
- * 90% calm monochromatic obsidian/slate surfaces; color reserved strictly for trading signals:
- * - Emerald (#10B981): +EV, Profit, +CLV, Primary Execution CTA
- * - Ice Cyan (#38BDF8): Sharp/Fair Reference Odds & Active Navigation
- * - Coral Red (#F43F5E): LIVE Pulse, -EV Warning, Tilt Guard
- * - Muted Amber (#F59E0B) / Violet (#A855F7): HR Tax Drag / Steam Movement
+ * Carbon & Champagne Emerald v4.1 — Luxury Minimalist Private-Bank Aesthetic.
+ * 92% neutral carbon charcoal surfaces + crisp white & warm silver typography.
+ * Color is strictly intentional:
+ * - Emerald (#16C784): Genuine +EV, Profit, +CLV, Primary Execution CTA
+ * - Champagne Gold (#D4AF6A): Luxury signature accents, active states, ARB & Hero sheen
+ * - Muted Coral (#E5484D): LIVE pulse, Loss, Tilt Guard
  */
 object TerminalColors {
-    val Bg = Color(0xFF070A0F)
-    val Surface = Color(0xFF0E141E)
-    val SurfaceElevated = Color(0xFF131B29)
-    val SurfaceHighlight = Color(0xFF1A2538)
-    val HeroGlowTop = Color(0xFF0D241E)
-    val HeroGlowCyan = Color(0xFF0C1E2E)
-    val Border = Color(0xFF1D283A)
-    val BorderSubtle = Color(0xFF162030)
-    val Divider = Color(0xFF172131)
+    val Bg = Color(0xFF09090B)
+    val Surface = Color(0xFF121216)
+    val SurfaceElevated = Color(0xFF1A1A20)
+    val SurfaceHighlight = Color(0xFF24242C)
+    val SegmentedTrack = Color(0xFF0E0E12)
+    val DockSurface = Color(0xFF16161C)
 
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF8395AD)
-    val TextMuted = Color(0xFF54647B)
+    val HeroGlowTop = Color(0xFF141D19) // Subtle deep emerald-carbon sheen
+    val HeroGlowCyan = Color(0xFF1B1812) // Subtle warm champagne-carbon sheen
+    val HeroGlowGold = Color(0xFF1D1A12)
 
-    val EvGreen = Color(0xFF10B981)
-    val EvGreenBright = Color(0xFF22C55E)
-    val EvGreenBg = Color(0x1C10B981)
-    val MarginalAmber = Color(0xFFF59E0B)
-    val MarginalAmberBg = Color(0x1CF59E0B)
-    val NegRed = Color(0xFFF43F5E)
-    val NegRedBg = Color(0x1CF43F5E)
+    val Border = Color(0xFF23232A)
+    val BorderSubtle = Color(0xFF1B1B22)
+    val Divider = Color(0xFF1C1C23)
 
-    val SharpCyan = Color(0xFF38BDF8)
-    val SharpCyanBg = Color(0x1A38BDF8)
-    val SteamPurple = Color(0xFFA855F7)
-    val SteamPurpleBg = Color(0x1FA855F7)
-    val PolyBlue = Color(0xFF60A5FA)
-    val PolyBlueBg = Color(0x1C60A5FA)
+    val TextPrimary = Color(0xFFFAFAFA)
+    val TextSecondary = Color(0xFFA1A1AA)
+    val TextMuted = Color(0xFF676773)
+
+    val ChampagneGold = Color(0xFFD4AF6A)
+    val ChampagneGoldBg = Color(0x1CD4AF6A)
+    val Platinum = Color(0xFFD4D4D8)
+
+    val EvGreen = Color(0xFF16C784)
+    val EvGreenBright = Color(0xFF22D394)
+    val EvGreenBg = Color(0x1A16C784)
+
+    val MarginalAmber = Color(0xFFE0A458)
+    val MarginalAmberBg = Color(0x1CE0A458)
+
+    val NegRed = Color(0xFFE5484D)
+    val NegRedBg = Color(0x1AE5484D)
+
+    // Mapped cleanly to Champagne Gold so all existing components stay cohesive without neon cyan clash
+    val SharpCyan = Color(0xFFD4AF6A)
+    val SharpCyanBg = Color(0x1CD4AF6A)
+
+    val SteamPurple = Color(0xFFB084F5)
+    val SteamPurpleBg = Color(0x1CB084F5)
+
+    val PolyBlue = Color(0xFF7C9CE5)
+    val PolyBlueBg = Color(0x1C7C9CE5)
 }
 
 private val TerminalDarkColorScheme = darkColorScheme(
     primary = TerminalColors.EvGreen,
-    onPrimary = Color(0xFF021A11),
-    primaryContainer = Color(0xFF0B2E22),
+    onPrimary = Color(0xFF03170F),
+    primaryContainer = Color(0xFF102A20),
     onPrimaryContainer = TerminalColors.EvGreenBright,
-    secondary = TerminalColors.SharpCyan,
-    onSecondary = Color(0xFF041C2B),
-    secondaryContainer = Color(0xFF0D273A),
-    onSecondaryContainer = TerminalColors.SharpCyan,
+    secondary = TerminalColors.ChampagneGold,
+    onSecondary = Color(0xFF1E1708),
+    secondaryContainer = Color(0xFF241E12),
+    onSecondaryContainer = TerminalColors.ChampagneGold,
     tertiary = TerminalColors.SteamPurple,
-    onTertiary = Color(0xFF210933),
+    onTertiary = Color(0xFF1A0E2E),
     background = TerminalColors.Bg,
     onBackground = TerminalColors.TextPrimary,
     surface = TerminalColors.Surface,
@@ -69,11 +83,11 @@ private val TerminalDarkColorScheme = darkColorScheme(
     outline = TerminalColors.Border,
     outlineVariant = TerminalColors.Divider,
     error = TerminalColors.NegRed,
-    onError = Color(0xFF2B050C)
+    onError = Color(0xFF26080A)
 )
 
 val TabularMonoStyle = TextStyle(
-    fontFamily = FontFamily.Monospace,
+    fontFamily = FontFamily.SansSerif,
     fontFeatureSettings = "tnum",
     fontWeight = FontWeight.SemiBold,
     color = TerminalColors.TextPrimary
@@ -82,20 +96,20 @@ val TabularMonoStyle = TextStyle(
 private val TerminalTypography = Typography(
     titleLarge = TextStyle(
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        letterSpacing = (-0.3).sp,
+        fontSize = 22.sp,
+        letterSpacing = (-0.5).sp,
         color = TerminalColors.TextPrimary
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        letterSpacing = (-0.1).sp,
+        fontSize = 16.sp,
+        letterSpacing = (-0.2).sp,
         color = TerminalColors.TextPrimary
     ),
     titleSmall = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 14.sp,
+        letterSpacing = (-0.1).sp,
         color = TerminalColors.TextPrimary
     ),
     bodyMedium = TextStyle(
@@ -111,13 +125,13 @@ private val TerminalTypography = Typography(
     labelMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.3.sp,
         color = TerminalColors.TextSecondary
     ),
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
-        letterSpacing = 0.5.sp,
+        letterSpacing = 0.4.sp,
         color = TerminalColors.TextSecondary
     )
 )

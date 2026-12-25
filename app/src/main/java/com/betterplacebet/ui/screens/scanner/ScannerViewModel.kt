@@ -10,14 +10,20 @@ import com.betterplacebet.data.remote.Web3WalletConnector
 import com.betterplacebet.data.repository.AiRepository
 import com.betterplacebet.data.repository.BetRepository
 import com.betterplacebet.data.repository.ScannerRepository
+import com.betterplacebet.domain.math.AltLineDerivedOddsEngine
 import com.betterplacebet.domain.math.CroatianTaxEngine
+import com.betterplacebet.domain.math.EdgeProfileEngine
+import com.betterplacebet.domain.math.LiveInPlayModelEngine
+import com.betterplacebet.domain.math.PoissonDerivedOddsEngine
 import com.betterplacebet.domain.model.AppSettings
 import com.betterplacebet.domain.model.AzuroMarketCard
 import com.betterplacebet.domain.model.AzuroSlipLeg
 import com.betterplacebet.domain.model.AzuroSlipQuote
 import com.betterplacebet.domain.model.BetRecord
+import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
+import com.betterplacebet.domain.model.LeagueOption
 import com.betterplacebet.domain.model.LiveMatchInfo
 import com.betterplacebet.domain.model.LiveTapePoint
 import com.betterplacebet.domain.model.MarketFilter
@@ -29,7 +35,9 @@ import com.betterplacebet.domain.model.SourceFilter
 import com.betterplacebet.domain.model.SportType
 import com.betterplacebet.domain.model.TiltGuardStatus
 import com.betterplacebet.domain.model.TimeHorizonFilter
+import com.betterplacebet.domain.model.TopRecommendedPick
 import com.betterplacebet.domain.model.WalletBalances
+import com.betterplacebet.worker.BackgroundScannerScheduler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -67,6 +75,8 @@ data class ScannerUiState(
     val azuroSlipLegs: List<AzuroSlipLeg> = emptyList(),
     val azuroSlipQuote: AzuroSlipQuote? = null,
     val isQuotingAzuroSlip: Boolean = false,
+    val isRunningSanityCheck: Boolean = false,
+    val sanityCheckResult: String? = null,
     val statusBanner: String? = null,
     val errorBanner: String? = null
 )
@@ -76,7 +86,8 @@ class ScannerViewModel(
     private val betRepository: BetRepository,
     private val aiRepository: AiRepository,
     private val prefs: SecurePreferencesManager,
-    private val walletConnector: Web3WalletConnector
+    private val walletConnector: Web3WalletConnector,
+    private val backgroundScheduler: BackgroundScannerScheduler
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ScannerUiState())
@@ -89,6 +100,21 @@ class ScannerViewModel(
     val liveScoreboard: StateFlow<List<LiveMatchInfo>> = scannerRepository.liveScores
     val azuroMarkets: StateFlow<List<AzuroMarketCard>> = scannerRepository.azuroMarkets
     val azuroFeedNotice: StateFlow<String?> = scannerRepository.azuroFeedNotice
+    val dynamicLeagues: StateFlow<Map<SportType, List<LeagueOption>>> = scannerRepository.dynamicLeagues
+
+    val allBets: StateFlow<List<BetRecord>> = betRepository.observeAllBets()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val pendingBets: StateFlow<List<BetRecord>> = allBets
+        .map { list -> list.filter { it.status == BetStatus.PENDING } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        // Free (0 Odds API quota!) dynamic discovery of active leagues & ATP/WTA tournaments
+        viewModelScope.launch {
+            scannerRepository.refreshActiveDynamicLeagues()
+        }
+    }
 
     val openExposureEur: StateFlow<Double> = betRepository.observePortfolioSummary()
         .map { it.openExposureEur }
@@ -178,6 +204,70 @@ class ScannerViewModel(
     fun setDevigMethod(method: DevigMethod) {
         prefs.updateSettings { it.copy(devigMethod = method) }
         _uiState.value = _uiState.value.copy(statusBanner = "Preračunate fair kvote (${method.label}, 0 API poziva).")
+    }
+
+    fun toggleEnabledVenue(venue: BookmakerVenue) {
+        prefs.updateSettings { current ->
+            val updated = current.enabledVenues.toMutableSet()
+            if (venue in updated) {
+                if (updated.size > 1) updated.remove(venue)
+            } else {
+                updated.add(venue)
+            }
+            current.copy(enabledVenues = updated)
+        }
+    }
+
+    fun toggleEuOddsApiSoftBooks(enabled: Boolean) {
+        prefs.updateSettings { it.copy(includeEuOddsApiSoftBooks = enabled) }
+    }
+
+    fun runTopPicksSanityCheck(picks: List<TopRecommendedPick>) {
+        if (_uiState.value.isRunningSanityCheck || picks.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isRunningSanityCheck = true, sanityCheckResult = null, errorBanner = null)
+            aiRepository.runTopPicksSanityCheck(picks)
+                .onSuccess { resp ->
+                    _uiState.value = _uiState.value.copy(
+                        isRunningSanityCheck = false,
+                        sanityCheckResult = resp.text
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isRunningSanityCheck = false,
+                        errorBanner = err.message ?: "AI provjera ozljeda nije uspjela."
+                    )
+                }
+        }
+    }
+
+    fun dismissSanityCheck() {
+        _uiState.value = _uiState.value.copy(sanityCheckResult = null)
+    }
+
+    fun loadComboToAzuroSlip(legs: List<TopRecommendedPick>) {
+        val azLegs = legs.map { pick ->
+            val condId = pick.azuroConditionId ?: "bridge_${pick.eventId}"
+            val outId = pick.azuroOutcomeId ?: pick.recommendedSelection
+            AzuroSlipLeg(
+                id = "${pick.eventId}_${condId}_${outId}",
+                gameId = pick.eventId,
+                conditionId = condId,
+                outcomeId = outId,
+                matchTitle = pick.matchTitle,
+                sport = pick.sport,
+                marketLabel = pick.marketLabel,
+                selectionLabel = pick.recommendedSelection,
+                decimalOdds = pick.referenceOdds,
+                sharpFairOdds = pick.fairDecimalOdds
+            )
+        }
+        _uiState.value = _uiState.value.copy(
+            azuroSlipLegs = azLegs,
+            statusBanner = "Dodan +EV Combo (${azLegs.size} para) na Azuro listić!"
+        )
+        quoteCurrentAzuroSlip(azLegs)
     }
 
     fun toggleWatchlistPin(card: MatchOddsCard) {
@@ -421,7 +511,8 @@ class ScannerViewModel(
             val errors = mutableListOf<String>()
             val activeLeague = state.selectedSport?.let { prefs.settings.value.activeLeagueKeyFor(it) }
 
-            // Always sync free ESPN live scores (0 API quota!)
+            // Always sync free ESPN live scores & 0-quota active leagues discovery!
+            scannerRepository.refreshActiveDynamicLeagues()
             scannerRepository.refreshLiveScores(state.selectedSport, activeLeague)
                 .onSuccess { liveCount ->
                     if (liveCount > 0) messages.add("Live: $liveCount ESPN")
@@ -588,8 +679,12 @@ class ScannerViewModel(
                 )
             }
             val splitLabel = if (splitCount > 1) " ($splitCount split listića)" else ""
+            // Phase 3: Schedule automatic pre-kickoff closing-line harvest if this match is in cache with future kickoff
+            cachedMatches.value.firstOrNull { it.matchTitle.equals(matchName, ignoreCase = true) }?.let { card ->
+                backgroundScheduler.schedulePreKickoffClv(card.eventId, sport, card.commenceTimeEpochMs)
+            }
             _uiState.value = _uiState.value.copy(
-                statusBanner = "Spremljeno €${String.format(Locale.US, "%.2f", stakeEur)}$splitLabel na $selection @ ${String.format(Locale.US, "%.2f", rawOdds)} (${venue.displayName})."
+                statusBanner = "Spremljeno €${String.format(Locale.US, "%.2f", stakeEur)}$splitLabel na $selection @ ${String.format(Locale.US, "%.2f", rawOdds)} (${venue.displayName}). Auto-CLV zakazan prije početka."
             )
         }
     }
@@ -630,6 +725,38 @@ class ScannerViewModel(
             card.polymarketArbPercent?.let { arb ->
                 appendLine("Detected Cross-Venue Arb: +${String.format(Locale.US, "%.2f", arb)}%")
             }
+        }
+        // Phase 3: Enrich AI with Dixon-Coles / Gaussian derived models, Live In-Play stats, Matrix outliers & Personal CLV!
+        PoissonDerivedOddsEngine.deriveForCard(card)?.let { d ->
+            appendLine("\n=== DIXON-COLES DERIVED (${d.calibratedLeagueLabel}) ===")
+            appendLine("Implied xG: ${card.homeTeam} ${String.format(Locale.US, "%.2f", d.lambdaHome)} vs ${String.format(Locale.US, "%.2f", d.lambdaAway)} ${card.awayTeam}")
+            appendLine("Fair BTTS Yes=${String.format(Locale.US, "%.2f", d.bttsYesFairOdds)} | 1X=${String.format(Locale.US, "%.2f", d.doubleChance1XFairOdds)} | X2=${String.format(Locale.US, "%.2f", d.doubleChanceX2FairOdds)} | O2.5=${String.format(Locale.US, "%.2f", d.over25FairOdds)}")
+        }
+        AltLineDerivedOddsEngine.deriveForCard(card)?.let { alt ->
+            appendLine("\n=== ${alt.modelLabel} IMPLIED SCORE ===")
+            appendLine("${card.homeTeam} ${String.format(Locale.US, "%.1f", alt.impliedHomeScore)} vs ${String.format(Locale.US, "%.1f", alt.impliedAwayScore)} ${card.awayTeam}")
+        }
+        card.liveInfo?.let { lv ->
+            if (lv.stats.isNotEmpty()) {
+                appendLine("\n=== ESPN LIVE STATS ===")
+                lv.stats.take(6).forEach { st -> appendLine("  ${st.label}: ${st.homeValue} vs ${st.awayValue}") }
+            }
+            LiveInPlayModelEngine.project(card, lv)?.let { proj ->
+                appendLine("Live Model Fair: Home=${String.format(Locale.US, "%.2f", proj.homeFairOdds)} (${(proj.homeWinProb * 100).toInt()}%) | Away=${String.format(Locale.US, "%.2f", proj.awayFairOdds)} (${(proj.awayWinProb * 100).toInt()}%)")
+                proj.hedgeOrValueSignalHr?.let { appendLine("Live Signal: $it") }
+            }
+        }
+        val outliers = card.bookmakerMatrix.filter { it.hasOutlier }.take(4)
+        if (outliers.isNotEmpty()) {
+            appendLine("\n=== BOOKMAKER MATRIX OUTLIERS ===")
+            outliers.forEach { row ->
+                appendLine("  ${row.bookmakerName}: Best EV +${String.format(Locale.US, "%.1f", row.bestEvVsConsensusPercent)}% (${row.outcomeOdds.joinToString("/") { String.format(Locale.US, "%.2f", it) }})")
+            }
+        }
+        val profile = EdgeProfileEngine.buildProfile(allBets.value)
+        profile.bySport[card.sport]?.let { spStat ->
+            appendLine("\n=== USER HISTORICAL EDGE (${card.sport.displayName}) ===")
+            appendLine("Sample: ${spStat.sampleSize} CLV bets | Avg CLV: ${String.format(Locale.US, "%.2f", spStat.avgClvPercent)}% | ROI: ${String.format(Locale.US, "%.1f", spStat.roiPercent)}%")
         }
     }
 }

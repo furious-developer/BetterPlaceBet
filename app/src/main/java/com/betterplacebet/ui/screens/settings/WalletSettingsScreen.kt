@@ -29,8 +29,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -81,6 +83,7 @@ import com.betterplacebet.ui.components.TabularText
 import com.betterplacebet.ui.components.TerminalBadge
 import com.betterplacebet.ui.components.TerminalBanner
 import com.betterplacebet.ui.components.TerminalCard
+import com.betterplacebet.ui.components.TerminalTopBar
 import com.betterplacebet.ui.components.WalletConnectBottomSheet
 import com.betterplacebet.ui.components.formatEur
 import com.betterplacebet.ui.theme.TerminalColors
@@ -89,12 +92,15 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SettingsSheetType {
-    NONE, API_AND_AI, RISK_AND_TAX, BACKGROUND_ALERTS, BACKUP_RESTORE
+    NONE, BANKROLL_EDIT, API_AND_AI, RISK_AND_TAX, BACKGROUND_ALERTS, BACKUP_RESTORE
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
+fun WalletSettingsScreen(
+    viewModel: WalletSettingsViewModel,
+    onOpenCalculators: () -> Unit = {}
+) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -123,26 +129,16 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
             .fillMaxSize()
             .background(TerminalColors.Bg)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(TerminalColors.Surface)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text("WALLET & CONTROL HUB", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreen)
-                Text("Read-Only Web3 · Encrypted BYOK · Risk Engine", fontSize = 11.sp, color = TerminalColors.TextSecondary)
-            }
-            QuotaPill(quota)
-        }
-        HorizontalDivider(color = TerminalColors.Divider)
+        TerminalTopBar(
+            title = "Profil",
+            titleColor = TerminalColors.TextPrimary,
+            leadingBadge = { QuotaPill(quota) }
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             uiState.errorMessage?.let { err ->
                 item { TerminalBanner(err, isError = true, onDismiss = viewModel::dismissMessages) }
@@ -151,237 +147,150 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
                 item { TerminalBanner(msg, isError = false, onDismiss = viewModel::dismissMessages) }
             }
 
-            // 1. TOTAL BANKROLL & EXPOSURE AMBIENT GLOW HERO CARD
+            // 1. REVOLUT-STYLE METAL BANKROLL HERO CARD
             item {
-                HeroTerminalCard(glowColor = TerminalColors.HeroGlowTop, borderColor = TerminalColors.EvGreen.copy(alpha = 0.4f)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                HeroTerminalCard(
+                    glowColor = TerminalColors.HeroGlowGold,
+                    borderColor = TerminalColors.ChampagneGold.copy(alpha = 0.28f)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                         Column {
-                            Text("TOTAL BANKROLL (FIAT + CRYPTO)", fontSize = 10.sp, letterSpacing = 0.6.sp, color = TerminalColors.TextSecondary)
-                            TabularText(formatEur(wallet.totalBankrollEur), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = TerminalColors.EvGreenBright)
+                            Text("UKUPNI BANKROLL", fontSize = 10.sp, letterSpacing = 0.8.sp, color = TerminalColors.TextSecondary)
+                            Spacer(Modifier.height(4.dp))
+                            TabularText(formatEur(wallet.totalBankrollEur), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextPrimary)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("LIQUID AVAILABLE", fontSize = 10.sp, color = TerminalColors.TextSecondary)
-                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 16.sp, color = TerminalColors.SharpCyan)
+                            Text("SLOBODNO", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                            TabularText(formatEur(summary.liquidBankrollEur), fontSize = 15.sp, color = TerminalColors.ChampagneGold)
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     ExposureSegmentedBar(
                         openExposureEur = summary.openExposureEur,
                         totalBankrollEur = wallet.totalBankrollEur,
                         maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent
                     )
 
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = TerminalColors.Divider)
-
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Fiat HR/EUR: ${formatEur(wallet.fiatBankrollEur)}", fontSize = 11.sp, color = TerminalColors.TextPrimary)
-                        Text("Crypto Eq: ${formatEur(wallet.cryptoTotalEur)}", fontSize = 11.sp, color = TerminalColors.PolyBlue)
-                    }
-                    Text(
-                        "Polygon: $${String.format(Locale.US, "%.2f", wallet.polygonUsdc)} USDC · $${String.format(Locale.US, "%.2f", wallet.polygonUsdt)} USDT (Azuro) · ${String.format(Locale.US, "%.2f", wallet.polygonPol)} POL",
-                        fontSize = 10.sp,
-                        color = TerminalColors.TextSecondary
-                    )
-                    Text(
-                        "Solana: ${String.format(Locale.US, "%.3f", wallet.solanaSol)} SOL · $${String.format(Locale.US, "%.2f", wallet.solanaUsdc)} USDC  |  Live FX: 1 SOL=€${String.format(Locale.US, "%.1f", wallet.solToEurRate)} · 1 USDT=€${String.format(Locale.US, "%.2f", wallet.usdtToEurRate)}",
-                        fontSize = 10.sp,
-                        color = TerminalColors.TextMuted
-                    )
-
                     Spacer(Modifier.height(10.dp))
-                    // 1-Tap MetaMask & Phantom Connect Bar
-                    Button(
-                        onClick = { showWalletConnectSheet = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen, contentColor = Color(0xFF031910))
-                    ) {
-                        val connSummary = when {
-                            walletConn.metaMaskConnected && walletConn.phantomConnected -> "MetaMask & Phantom Connected ✓"
-                            walletConn.metaMaskConnected -> "MetaMask Connected · Connect Phantom"
-                            walletConn.phantomConnected -> "Phantom Connected · Connect MetaMask"
-                            else -> "Connect MetaMask / Phantom Wallet"
-                        }
-                        Text(connSummary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Fiat: ${formatEur(wallet.fiatBankrollEur)}", fontSize = 12.sp, color = TerminalColors.TextSecondary)
+                        Text("Kripto: ${formatEur(wallet.cryptoTotalEur)}", fontSize = 12.sp, color = TerminalColors.ChampagneGold)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    // Web3 Deep Link Launcher Row 1: Polymarket / MetaMask / Phantom
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { launchExternalDeepLink(context, "https://polymarket.com/sports", "https://polymarket.com/sports") },
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { showWalletConnectSheet = true },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen, contentColor = Color(0xFF03170F))
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(13.dp), tint = TerminalColors.PolyBlue)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Polymarket", fontSize = 11.sp, color = TerminalColors.PolyBlue)
+                            val lbl = when {
+                                walletConn.metaMaskConnected && walletConn.phantomConnected -> "Novčanici ✓"
+                                walletConn.metaMaskConnected -> "MetaMask ✓"
+                                walletConn.phantomConnected -> "Phantom ✓"
+                                else -> "Spoji Web3"
+                            }
+                            Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
-                            onClick = { launchExternalDeepLink(context, "metamask://", "https://metamask.app.link/dapp/polymarket.com") },
+                            onClick = { activeSheet = SettingsSheetType.BANKROLL_EDIT },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(13.dp), tint = TerminalColors.MarginalAmber)
-                            Spacer(Modifier.width(4.dp))
-                            Text("MetaMask", fontSize = 11.sp, color = TerminalColors.MarginalAmber)
-                        }
-                        OutlinedButton(
-                            onClick = { launchExternalDeepLink(context, "phantom://", "https://phantom.app/") },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(13.dp), tint = TerminalColors.SteamPurple)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Phantom", fontSize = 11.sp, color = TerminalColors.SteamPurple)
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    // Web3 Deep Link Launcher Row 2: Azuro Non-Custodial Betting (MetaMask & Phantom -> Bookmaker.xyz Polygon)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val mmUrl = AzuroService.buildMetaMaskAzuroUrl(settings.azuroFrontendUrl)
-                                launchExternalDeepLink(context, mmUrl, settings.azuroFrontendUrl)
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(13.dp), tint = TerminalColors.EvGreen)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Azuro · MetaMask", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val phUrl = AzuroService.buildPhantomAzuroUrl(settings.azuroFrontendUrl)
-                                launchExternalDeepLink(context, phUrl, settings.azuroFrontendUrl)
-                            },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(13.dp), tint = TerminalColors.SharpCyan)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Azuro · Phantom", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SharpCyan)
+                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(14.dp), tint = TerminalColors.ChampagneGold)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Uredi bankroll", fontSize = 12.sp, color = TerminalColors.TextPrimary)
                         }
                     }
                 }
             }
 
-            // 2. FIAT & READ-ONLY PUBLIC ADDRESSES CARD
+            // 2. MOJE KLADIONICE (Čisti brzi prekidači)
             item {
                 TerminalCard {
-                    SectionHeader("BANKROLL & READ-ONLY RPC WALLETS", "Public addresses only — signing stays in MetaMask/Phantom")
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(TerminalColors.NegRedBg)
-                            .border(0.8.dp, TerminalColors.NegRed.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.Security, null, tint = TerminalColors.NegRed, modifier = Modifier.size(15.dp))
-                        Text("SECURITY LOCK: Private keys & seed phrases are automatically blocked.", fontSize = 11.sp, color = TerminalColors.TextPrimary)
+                    Text("Moje kladionice", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TerminalColors.TextPrimary)
+                    Text("Preporuke koriste samo kladionice koje odabereš", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.betterplacebet.domain.model.BookmakerVenue.entries.forEach { venue ->
+                            FilterChip(
+                                selected = venue in settings.enabledVenues,
+                                onClick = { viewModel.toggleEnabledVenue(venue) },
+                                label = { Text(venue.displayName, fontSize = 12.sp) }
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = fiatInput,
-                            onValueChange = { fiatInput = it },
-                            label = { Text("Fiat Bankroll €") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("EU Soft kladionice (Odds API)", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text("Bet365, Unibet, Marathonbet u +EV skeneru", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                        }
+                        Switch(
+                            checked = settings.includeEuOddsApiSoftBooks,
+                            onCheckedChange = viewModel::setIncludeEuSoftBooks
                         )
-                        Button(onClick = { fiatInput.replace(",", ".").toDoubleOrNull()?.let(viewModel::saveFiatBankroll) }) {
-                            Text("Save")
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = polygonInput,
-                        onValueChange = { polygonInput = it },
-                        label = { Text("Polygon Public Address (0x...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = solanaInput,
-                        onValueChange = { solanaInput = it },
-                        label = { Text("Solana Public Address (Base58)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { viewModel.savePublicAddresses(polygonInput, solanaInput) }, modifier = Modifier.weight(1f)) {
-                            Text("Save Addresses", fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = {
-                                viewModel.savePublicAddresses(polygonInput, solanaInput)
-                                viewModel.syncOnChainWallets()
-                            },
-                            enabled = !uiState.isSyncingWallets,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.SharpCyan)
-                        ) {
-                            if (uiState.isSyncingWallets) {
-                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Sync RPC", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
                     }
                 }
             }
 
-            // 3. CLEAN CONTROL HUB ROWS (Focused Modal Sheets)
+            // 3. ALATI I POSTAVKE (Čista lista)
             item {
-                Text("CONFIGURATION HUB", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = TerminalColors.SharpCyan)
+                Text("ALATI I POSTAVKE", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = TerminalColors.TextMuted)
+            }
+
+            item {
+                HubMenuRow(
+                    icon = Icons.Default.Calculate,
+                    accent = TerminalColors.ChampagneGold,
+                    title = "Quant Kalkulatori",
+                    subtitle = "Arbitraža · Freebet / Bonus Hedge · Kombo vs Singl",
+                    onClick = onOpenCalculators
+                )
+            }
+
+            item {
+                HubMenuRow(
+                    icon = Icons.Default.Tune,
+                    accent = TerminalColors.EvGreen,
+                    title = "Rizik, Kelly, Devig i HR Porez",
+                    subtitle = "${settings.devigMethod.label} · ${String.format(Locale.US, "%.2f", settings.kellyMultiplier)}× Kelly · Maks. ${String.format(Locale.US, "%.1f", settings.maxBetCapPercent)}%",
+                    onClick = { activeSheet = SettingsSheetType.RISK_AND_TAX }
+                )
             }
 
             item {
                 HubMenuRow(
                     icon = Icons.Default.Key,
-                    accent = TerminalColors.SharpCyan,
-                    title = "API Keys & Multi-AI Engine (BYOK)",
-                    subtitle = "Odds API: ${if (settings.oddsApiKey.isNotBlank()) "Set" else "Missing"} · Chat: ${settings.activeChatProvider.displayName} · Vision: ${settings.effectiveVisionProvider().displayName}",
+                    accent = TerminalColors.ChampagneGold,
+                    title = "API Ključevi i AI Modeli",
+                    subtitle = "Odds API: ${if (settings.oddsApiKey.isNotBlank()) "Aktivan" else "Nedostaje"} · AI: ${settings.activeChatProvider.displayName}",
                     onClick = { activeSheet = SettingsSheetType.API_AND_AI }
                 )
             }
-            item {
-                HubMenuRow(
-                    icon = Icons.Default.Tune,
-                    accent = TerminalColors.EvGreen,
-                    title = "Quant Risk, Devig & HR Tax Engine",
-                    subtitle = "${settings.devigMethod.label} · ${String.format(Locale.US, "%.2f", settings.kellyMultiplier)}x Kelly · Max Bet ${String.format(Locale.US, "%.1f", settings.maxBetCapPercent)}% · Portfolio Cap ${String.format(Locale.US, "%.0f", settings.maxPortfolioExposurePercent)}%",
-                    onClick = { activeSheet = SettingsSheetType.RISK_AND_TAX }
-                )
-            }
+
             item {
                 HubMenuRow(
                     icon = Icons.Default.NotificationsActive,
                     accent = TerminalColors.MarginalAmber,
-                    title = "Background WorkManager Alerts",
+                    title = "Pozadinski +EV i Auto-CLV Alarmi",
                     subtitle = if (settings.backgroundScanEnabled) {
-                        "Active: ${settings.backgroundScanSport.displayName} every ${settings.backgroundScanIntervalMinutes}m"
+                        "Aktivno svakih ${settings.backgroundScanIntervalMinutes} min"
                     } else {
-                        "Disabled (0 background API calls)"
+                        "Isključeno (0 pozadinskih API poziva)"
                     },
                     onClick = { activeSheet = SettingsSheetType.BACKGROUND_ALERTS }
                 )
             }
+
             item {
                 TerminalCard {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Samsung Biometric Fingerprint Lock", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
-                            Text("Require fingerprint / device PIN on launch to protect keys & bankroll", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                            Text("Biometrijska zaštita", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TerminalColors.TextPrimary)
+                            Text("Otisak prsta pri otvaranju aplikacije", fontSize = 11.sp, color = TerminalColors.TextSecondary)
                         }
                         Switch(
                             checked = settings.biometricLockEnabled,
@@ -394,9 +303,9 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
             item {
                 HubMenuRow(
                     icon = Icons.Default.Save,
-                    accent = TerminalColors.SteamPurple,
-                    title = "Local JSON Backup & Restore (SAF)",
-                    subtitle = "Export/Import Room bets, CLV logs, odds snapshots & settings",
+                    accent = TerminalColors.TextSecondary,
+                    title = "Lokalni JSON Backup i Povrat",
+                    subtitle = "Izvoz i uvoz svih oklada, CLV povijesti i postavki",
                     onClick = { activeSheet = SettingsSheetType.BACKUP_RESTORE }
                 )
             }
@@ -419,6 +328,100 @@ fun WalletSettingsScreen(viewModel: WalletSettingsViewModel) {
 
     // Focused Modal Sheets for each Hub Section
     when (activeSheet) {
+        SettingsSheetType.BANKROLL_EDIT -> ModalBottomSheet(
+            onDismissRequest = { activeSheet = SettingsSheetType.NONE },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = TerminalColors.Surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SectionHeader("BANKROLL I READ-ONLY WEB3 ADRESE", "Samo javne adrese — privatni ključevi su blokirani")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = fiatInput,
+                        onValueChange = { fiatInput = it },
+                        label = { Text("Fiat Bankroll €") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { fiatInput.replace(",", ".").toDoubleOrNull()?.let(viewModel::saveFiatBankroll) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Spremi")
+                    }
+                }
+                OutlinedTextField(
+                    value = polygonInput,
+                    onValueChange = { polygonInput = it },
+                    label = { Text("Polygon javna adresa (0x...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = solanaInput,
+                    onValueChange = { solanaInput = it },
+                    label = { Text("Solana javna adresa (Base58)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { viewModel.savePublicAddresses(polygonInput, solanaInput) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                        Text("Spremi adrese", fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.savePublicAddresses(polygonInput, solanaInput)
+                            viewModel.syncOnChainWallets()
+                        },
+                        enabled = !uiState.isSyncingWallets,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.ChampagneGold, contentColor = Color(0xFF1A1305))
+                    ) {
+                        if (uiState.isSyncingWallets) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sync RPC", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = TerminalColors.Divider)
+                Text("Brzi Web3 linkovi", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { launchExternalDeepLink(context, "https://polymarket.com/sports", "https://polymarket.com/sports") },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) { Text("Polymarket", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            val mmUrl = AzuroService.buildMetaMaskAzuroUrl(settings.azuroFrontendUrl)
+                            launchExternalDeepLink(context, mmUrl, settings.azuroFrontendUrl)
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) { Text("Azuro · MM", fontSize = 11.sp, color = TerminalColors.EvGreen) }
+                    OutlinedButton(
+                        onClick = {
+                            val phUrl = AzuroService.buildPhantomAzuroUrl(settings.azuroFrontendUrl)
+                            launchExternalDeepLink(context, phUrl, settings.azuroFrontendUrl)
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) { Text("Azuro · PH", fontSize = 11.sp, color = TerminalColors.ChampagneGold) }
+                }
+            }
+        }
         SettingsSheetType.API_AND_AI -> ApiAndAiSettingsSheet(
             viewModel = viewModel,
             onDismiss = { activeSheet = SettingsSheetType.NONE }
