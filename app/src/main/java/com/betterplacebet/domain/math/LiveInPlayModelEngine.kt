@@ -239,13 +239,28 @@ object LiveInPlayModelEngine {
     ): String? {
         val h2h = card.markets.firstOrNull { it.marketKey == "h2h" && it.outcomes.size == 3 }
         if (h2h != null) {
-            val modelProbs = listOf(pHome, pDraw, pAway)
-            val bestGap = h2h.outcomes.mapIndexedNotNull { idx, out ->
+            val drawOut = h2h.outcomes.firstOrNull {
+                it.name.contains("draw", true) || it.name.equals("x", true)
+            }
+            val homeOut = h2h.outcomes.firstOrNull {
+                it !== drawOut && (it.name.contains(card.homeTeam, true) || card.homeTeam.contains(it.name, true))
+            }
+            val awayOut = h2h.outcomes.firstOrNull {
+                it !== drawOut && it !== homeOut && (it.name.contains(card.awayTeam, true) || card.awayTeam.contains(it.name, true))
+            }
+            val paired = listOfNotNull(
+                homeOut?.let { it to pHome },
+                drawOut?.let { it to pDraw },
+                awayOut?.let { it to pAway }
+            )
+            val bestGap = paired.mapNotNull { (out, modelProb) ->
                 val liveQuote = listOfNotNull(out.azuroDecimalOdds, out.polymarketDecimalOdds, out.sharpRawOdds).maxOrNull()
-                    ?: return@mapIndexedNotNull null
-                val modelEv = (modelProbs[idx] * liveQuote - 1.0) * 100.0
-                if (modelEv >= 4.0) "${out.name} @ ${fmt(liveQuote)} (Model fair ${fmt(1.0 / modelProbs[idx])}, +${fmt(modelEv, 1)}%)" else null
-            }.firstOrNull()
+                    ?: return@mapNotNull null
+                val modelEv = (modelProb * liveQuote - 1.0) * 100.0
+                if (modelEv >= 4.0) {
+                    modelEv to "${out.name} @ ${fmt(liveQuote)} (Model fair ${fmt(1.0 / modelProb)}, +${fmt(modelEv, 1)}%)"
+                } else null
+            }.maxByOrNull { it.first }?.second
             if (bestGap != null) {
                 return "⚡ LIVE MODEL SIGNAL: $bestGap"
             }

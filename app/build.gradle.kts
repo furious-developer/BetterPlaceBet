@@ -12,7 +12,14 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
-val localOddsApiKey: String = localProps.getProperty("odds.api.key", "").trim()
+val localOddsApiKey: String = localProps.getProperty("odds.api.key", "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
 
 android {
     namespace = "com.betterplacebet"
@@ -38,9 +45,15 @@ android {
             val ks = file("release.keystore")
             if (ks.exists()) {
                 storeFile = ks
-                storePassword = System.getenv("BPB_STORE_PASS") ?: "betterplacebet_local"
-                keyAlias = System.getenv("BPB_KEY_ALIAS") ?: "betterplacebet"
-                keyPassword = System.getenv("BPB_KEY_PASS") ?: "betterplacebet_local"
+                storePassword = System.getenv("BPB_STORE_PASS")
+                    ?: keystoreProps.getProperty("storePassword")
+                    ?: "betterplacebet_local"
+                keyAlias = System.getenv("BPB_KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias")
+                    ?: "betterplacebet"
+                keyPassword = System.getenv("BPB_KEY_PASS")
+                    ?: keystoreProps.getProperty("keyPassword")
+                    ?: "betterplacebet_local"
             }
         }
     }

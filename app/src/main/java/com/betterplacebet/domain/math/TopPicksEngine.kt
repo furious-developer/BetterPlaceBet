@@ -74,12 +74,19 @@ object TopPicksEngine {
                 for (out in market.outcomes) {
                     if (out.fairDecimalOdds <= 1.05 || out.fairDecimalOdds > 12.0) continue
 
+                    val hrRefVenue = if (BookmakerVenue.FAVBET in settings.enabledVenues && BookmakerVenue.SUPERSPORT !in settings.enabledVenues) {
+                        BookmakerVenue.FAVBET
+                    } else {
+                        BookmakerVenue.SUPERSPORT
+                    }
+                    val hrRefMt = if (hrRefVenue == BookmakerVenue.FAVBET) settings.favbetMtDefault else settings.superSportMtDefault
+                    val hrRefTax = if (hrRefVenue == BookmakerVenue.FAVBET) settings.favbetTaxDefault else settings.superSportTaxDefault
                     val minHrNetOdds = CroatianTaxEngine.findMinimumRawOddsForTargetNetOdds(
                         targetNetEffectiveOdds = out.fairDecimalOdds,
                         referenceStakeEur = 100.0,
-                        venue = BookmakerVenue.SUPERSPORT,
-                        applyMt = settings.superSportMtDefault,
-                        applyTax = settings.superSportTaxDefault
+                        venue = hrRefVenue,
+                        applyMt = hrRefMt,
+                        applyTax = hrRefTax
                     )
                     val minCryptoOdds = (out.fairDecimalOdds * 1.005).coerceAtLeast(1.02)
 
@@ -321,7 +328,15 @@ object TopPicksEngine {
 
         val rankedPlay = rawPlay.mapIndexed { idx, sc ->
             val scaledStake = sc.pick.recommendedStakeEur * simScale
-            sc.pick.copy(rank = idx + 1, recommendedStakeEur = scaledStake)
+            val updatedReason = if (simScale < 0.999 && sc.pick.recommendedStakeEur >= 1.0) {
+                sc.pick.reasonHr.replace(
+                    Regex("""Kelly ulog: €\d+"""),
+                    "Kelly ulog: €${fmt(scaledStake, 0)}"
+                )
+            } else {
+                sc.pick.reasonHr
+            }
+            sc.pick.copy(rank = idx + 1, recommendedStakeEur = scaledStake, reasonHr = updatedReason)
         }
 
         val rankedWatch = watchlistCandidates
@@ -372,21 +387,24 @@ object TopPicksEngine {
                 offeredRawOdds = it.referenceOdds
             )
         }
+        val comboApplyMt = when (comboVenue) {
+            BookmakerVenue.SUPERSPORT -> settings.superSportMtDefault
+            BookmakerVenue.FAVBET -> settings.favbetMtDefault
+            else -> false
+        }
+        val comboApplyTax = when (comboVenue) {
+            BookmakerVenue.SUPERSPORT -> settings.superSportTaxDefault
+            BookmakerVenue.FAVBET -> settings.favbetTaxDefault
+            else -> false
+        }
+        val comboSlippage = if (comboVenue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0
         val eval = LiveHedgeAndParlayEngine.evaluateParlayVsSingles(
             legs = legs,
             totalStakeEur = 100.0,
             venue = comboVenue,
-            applyMt = when (comboVenue) {
-                BookmakerVenue.SUPERSPORT -> settings.superSportMtDefault
-                BookmakerVenue.FAVBET -> settings.favbetMtDefault
-                else -> false
-            },
-            applyTax = when (comboVenue) {
-                BookmakerVenue.SUPERSPORT -> settings.superSportTaxDefault
-                BookmakerVenue.FAVBET -> settings.favbetTaxDefault
-                else -> false
-            },
-            polymarketSlippagePercent = if (comboVenue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0
+            applyMt = comboApplyMt,
+            applyTax = comboApplyTax,
+            polymarketSlippagePercent = comboSlippage
         )
         if (eval.parlayEvPercent <= 0.5) return null
 
@@ -398,6 +416,9 @@ object TopPicksEngine {
             bankrollEur = bankrollEur,
             kellyMultiplier = (settings.kellyMultiplier * 0.5).coerceAtLeast(0.05),
             maxBetCapPercent = (settings.maxBetCapPercent * 0.65).coerceAtLeast(0.5),
+            applyMt = comboApplyMt,
+            applyTax = comboApplyTax,
+            polymarketSlippagePercent = comboSlippage,
             marketConfidenceScore = eligible.map { it.confidencePercent / 100.0 }.average(),
             currentOpenExposureEur = openExposureEur,
             maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
@@ -505,10 +526,30 @@ object TopPicksEngine {
             if (isCloudbet && BookmakerVenue.CLOUDBET in enabled) {
                 addVenueQuote(BookmakerVenue.CLOUDBET, "Cloudbet (0%)", bestSoftOdds)
             } else if (settings.includeEuOddsApiSoftBooks) {
-                addVenueQuote(
-                    BookmakerVenue.CLOUDBET, // 0% HR tax EU/offshore quote
-                    bestSoftBookmaker ?: "EU Soft",
-                    bestSoftOdds
+                val eval = EvKellyEngine.evaluate(
+                    fairProbability = fairProb,
+                    offeredRawOdds = bestSoftOdds,
+                    venue = BookmakerVenue.CLOUDBET, // 0% HR tax EU/offshore quote calculation
+                    bankrollEur = bankrollEur,
+                    kellyMultiplier = settings.kellyMultiplier,
+                    maxBetCapPercent = settings.maxBetCapPercent,
+                    applyMt = false,
+                    applyTax = false,
+                    polymarketSlippagePercent = 0.0,
+                    marketConfidenceScore = marketConfidence,
+                    currentOpenExposureEur = openExposureEur,
+                    maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
+                    tiltCooldownActive = tiltCooldownActive
+                )
+                val adjStake = if (duplicateExposure) eval.recommendedStake * 0.5 else eval.recommendedStake
+                offers.add(
+                    VenueOffer(
+                        venue = if (isCloudbet) BookmakerVenue.CLOUDBET else null,
+                        venueLabel = bestSoftBookmaker ?: "EU Soft",
+                        rawOdds = bestSoftOdds,
+                        netEvPercent = eval.evPercent,
+                        recommendedStakeEur = adjStake
+                    )
                 )
             }
         }

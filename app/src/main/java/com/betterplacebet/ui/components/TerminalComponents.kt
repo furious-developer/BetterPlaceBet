@@ -227,28 +227,6 @@ fun ClvPercentBadge(clvPercent: Double, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun LineMovementBadge(
-    bookmaker: String,
-    previousOdds: Double,
-    currentOdds: Double,
-    isSteam: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val dropping = currentOdds < previousOdds
-    val arrow = if (dropping) "↓" else "↑"
-    val (color, bg) = when {
-        isSteam -> TerminalColors.SteamPurple to TerminalColors.SteamPurpleBg
-        dropping -> TerminalColors.EvGreen to TerminalColors.EvGreenBg
-        else -> TerminalColors.MarginalAmber to TerminalColors.MarginalAmberBg
-    }
-    val label = buildString {
-        if (isSteam) append("STEAM · ")
-        append("$bookmaker ${formatOdds(previousOdds)}→${formatOdds(currentOdds)} $arrow")
-    }
-    TerminalBadge(text = label, textColor = color, backgroundColor = bg, modifier = modifier)
-}
-
-@Composable
 fun QuotaPill(quota: QuotaStatus, modifier: Modifier = Modifier) {
     val rem = quota.remaining
     val (color, bg) = when {
@@ -590,16 +568,16 @@ fun EquityAndClvChart(
     bets: List<BetRecord>,
     modifier: Modifier = Modifier
 ) {
-    val chronological = bets.sortedBy { it.createdAtMs }
+    val chronological = bets
+        .filter { it.status == BetStatus.WON || it.status == BetStatus.LOST }
+        .sortedBy { it.createdAtMs }
     val plPoints = mutableListOf(0.0)
     val clvPoints = mutableListOf(0.0)
     var runningPl = 0.0
     var runningClvEv = 0.0
 
     chronological.forEach { bet ->
-        if (bet.status == BetStatus.WON || bet.status == BetStatus.LOST) {
-            runningPl += bet.realizedProfitEur
-        }
+        runningPl += bet.realizedProfitEur
         val edgePct = bet.clvPercent ?: bet.evPercentAtPlacement ?: 0.0
         runningClvEv += bet.stakeEur * (edgePct / 100.0)
         plPoints.add(runningPl)

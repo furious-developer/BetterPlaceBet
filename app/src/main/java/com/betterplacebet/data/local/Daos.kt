@@ -27,6 +27,12 @@ interface EventDao {
     @Query("DELETE FROM cached_events WHERE sport = :sport AND isPropOrNiche = :isPropOrNiche")
     suspend fun clearSportEvents(sport: String, isPropOrNiche: Boolean)
 
+    @Query("DELETE FROM cached_events WHERE sport = :sport AND isPropOrNiche = 1 AND eventId NOT LIKE '%_props'")
+    suspend fun clearSportNicheExcludingProps(sport: String)
+
+    @Query("SELECT * FROM cached_events ORDER BY commenceTimeEpochMs ASC")
+    suspend fun getAllEventsSync(): List<CachedEventEntity>
+
     @Query("DELETE FROM cached_events WHERE commenceTimeEpochMs < :cutoffMs")
     suspend fun pruneExpired(cutoffMs: Long)
 }
@@ -41,6 +47,9 @@ interface OddsSnapshotDao {
 
     @Query("SELECT * FROM odds_snapshots ORDER BY recordedAtEpochMs ASC")
     suspend fun getAllSnapshots(): List<OddsSnapshotEntity>
+
+    @Query("DELETE FROM odds_snapshots")
+    suspend fun clearAll()
 
     @Query("DELETE FROM odds_snapshots WHERE recordedAtEpochMs < :cutoffMs")
     suspend fun pruneOldSnapshots(cutoffMs: Long)
@@ -96,8 +105,14 @@ interface ChatDao {
     @Query("SELECT * FROM chat_messages WHERE sessionKey = :sessionKey ORDER BY timestampMs ASC")
     fun observeSession(sessionKey: String): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT * FROM chat_messages WHERE sessionKey = :sessionKey ORDER BY timestampMs ASC")
+    suspend fun getSessionMessagesSync(sessionKey: String): List<ChatMessageEntity>
+
     @Query("SELECT * FROM chat_messages ORDER BY timestampMs ASC")
     suspend fun getAllMessagesSync(): List<ChatMessageEntity>
+
+    @Query("DELETE FROM chat_messages WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: ChatMessageEntity): Long
@@ -123,8 +138,14 @@ interface WatchlistDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: PinnedWatchlistEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<PinnedWatchlistEntity>)
+
     @Query("DELETE FROM pinned_watchlist WHERE eventId = :eventId")
     suspend fun remove(eventId: String)
+
+    @Query("DELETE FROM pinned_watchlist")
+    suspend fun clearAll()
 
     @Query("UPDATE pinned_watchlist SET lastKnownScore = :score, lastSharpOddsHome = :oddsHome WHERE eventId = :eventId")
     suspend fun updateLiveSnapshot(eventId: String, score: String, oddsHome: Double?)
@@ -138,8 +159,17 @@ interface LiveTapeDao {
     @Query("SELECT * FROM live_tape_points WHERE eventId = :eventId ORDER BY timestampMs ASC")
     suspend fun getForEventSync(eventId: String): List<LiveTapePointEntity>
 
+    @Query("SELECT * FROM live_tape_points ORDER BY timestampMs ASC")
+    suspend fun getAllSync(): List<LiveTapePointEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(point: LiveTapePointEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(points: List<LiveTapePointEntity>)
+
+    @Query("DELETE FROM live_tape_points")
+    suspend fun clearAll()
 
     @Query("DELETE FROM live_tape_points WHERE timestampMs < :cutoffMs")
     suspend fun pruneOld(cutoffMs: Long)

@@ -107,7 +107,7 @@ fun LiveHedgeCashoutSheet(
 
             Text("HEDGE VENUE (0% Tax Crypto Recommended)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.TextSecondary)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(BookmakerVenue.CLOUDBET, BookmakerVenue.POLYMARKET, BookmakerVenue.ROOBET, BookmakerVenue.SUPERSPORT, BookmakerVenue.FAVBET).forEach { v ->
+                listOf(BookmakerVenue.AZURO, BookmakerVenue.CLOUDBET, BookmakerVenue.POLYMARKET, BookmakerVenue.ROOBET, BookmakerVenue.SUPERSPORT, BookmakerVenue.FAVBET).forEach { v ->
                     VenueChip(
                         venue = v,
                         selected = hedgeVenue == v,

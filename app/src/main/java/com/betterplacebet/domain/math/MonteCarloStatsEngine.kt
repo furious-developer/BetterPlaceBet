@@ -1,11 +1,14 @@
 package com.betterplacebet.domain.math
 
 import com.betterplacebet.domain.model.BetRecord
+import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.MonteCarloReport
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -28,7 +31,7 @@ object MonteCarloStatsEngine {
         seed: Long = 2026_1224L
     ): MonteCarloReport {
         val safeBankroll = max(startingBankrollEur, 100.0)
-        val clvValues = bets.mapNotNull { it.clvPercent }
+        val clvValues = bets.filter { it.status != BetStatus.VOID }.mapNotNull { it.clvPercent }
         val avgClv = clvValues.takeIf { it.isNotEmpty() }?.average()
 
         var zScore: Double? = null
@@ -38,9 +41,9 @@ object MonteCarloStatsEngine {
             val variance = clvValues.sumOf { (it - mean) * (it - mean) } / (clvValues.size - 1)
             val stdDev = sqrt(variance).coerceAtLeast(0.25)
             val se = stdDev / sqrt(clvValues.size.toDouble())
-            val z = mean / se
-            zScore = z
-            pValue = oneSidedUpperTailNormalPValue(z)
+            val tStat = mean / se
+            zScore = tStat
+            pValue = oneSidedUpperTailStudentTPValue(tStat, df = clvValues.size - 1)
         }
 
         val verdict = when {
@@ -59,10 +62,12 @@ object MonteCarloStatsEngine {
 
         val b = avgOdds - 1.0
         val fullKelly = max(0.0, ((b * winProb) - (1.0 - winProb)) / b)
-        val stakeFraction = if (fullKelly > 0.0) {
-            min(fullKelly * kellyMultiplier.coerceIn(0.05, 1.0), maxBetCapPercent.coerceIn(0.5, 25.0) / 100.0)
+        val safeKellyMult = kellyMultiplier.coerceIn(0.0, 2.0)
+        val safeCapPct = maxBetCapPercent.coerceIn(0.1, 100.0)
+        val stakeFraction = if (fullKelly > 0.0 && safeKellyMult > 0.0) {
+            min(fullKelly * safeKellyMult, safeCapPct / 100.0)
         } else {
-            min(0.01, maxBetCapPercent / 100.0)
+            min(0.01, safeCapPct / 100.0)
         }
 
         val rng = Random(seed)
@@ -138,6 +143,50 @@ object MonteCarloStatsEngine {
             logLoss = edgeProfile.logLoss,
             calibrationSampleSize = edgeProfile.calibrationSampleSize
         )
+    }
+
+    /**
+     * Exact one-sided upper-tail Student's t-distribution p-value via numerical Simpson integration
+     * of the Student-t PDF (reduces to normal approximation for large df >= 60).
+     */
+    private fun oneSidedUpperTailStudentTPValue(tStat: Double, df: Int): Double {
+        if (df >= 60) return oneSidedUpperTailNormalPValue(tStat)
+        val absT = abs(tStat)
+        if (absT < 1e-9) return 0.5
+        if (absT > 30.0) return if (tStat >= 0.0) 1e-6 else 1.0 - 1e-6
+
+        val v = df.toDouble()
+        val logCoeff = logGamma((v + 1.0) * 0.5) - logGamma(v * 0.5) - 0.5 * ln(v * kotlin.math.PI)
+        val coeff = exp(logCoeff)
+        fun pdf(x: Double): Double = coeff * (1.0 + (x * x) / v).pow(-(v + 1.0) * 0.5)
+
+        val steps = 200
+        val h = absT / steps
+        var integral = pdf(0.0) + pdf(absT)
+        for (i in 1 until steps) {
+            val weight = if (i % 2 == 0) 2.0 else 4.0
+            integral += weight * pdf(i * h)
+        }
+        val cdfHalf = (integral * h / 3.0).coerceIn(0.0, 0.5 - 1e-6)
+        val upperTail = (0.5 - cdfHalf).coerceIn(1e-6, 0.5)
+        return if (tStat >= 0.0) upperTail else 1.0 - upperTail
+    }
+
+    /** Lanczos approximation of ln(Gamma(z)). */
+    private fun logGamma(z: Double): Double {
+        val coeffs = doubleArrayOf(
+            76.18009172947146, -86.50532032941677, 24.01409824083091,
+            -1.231739572450155, 0.001208650973866179, -0.000005395239384953
+        )
+        var x = z
+        var tmp = z + 5.5
+        tmp -= (z + 0.5) * ln(tmp)
+        var ser = 1.000000000190015
+        for (c in coeffs) {
+            x += 1.0
+            ser += c / x
+        }
+        return -tmp + ln(2.5066282746310005 * ser / z)
     }
 
     /**

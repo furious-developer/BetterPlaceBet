@@ -196,7 +196,6 @@ object AltLineDerivedOddsEngine {
             if (h >= 3) pHomeOver25 += ph
             for (a in 0..10) {
                 val p = ph * PoissonDerivedOddsEngine.poissonPmf(a, la)
-                if (h == 0 && a >= 3) pAwayOver25 += PoissonDerivedOddsEngine.poissonPmf(a, la)
                 if (h - a >= 2) pHomeMinus15 += p
                 if (h - a >= -1) pHomePlus15 += p
                 if (h + a >= 5) pOver45 += p
@@ -204,7 +203,6 @@ object AltLineDerivedOddsEngine {
                 if (h + a >= 7) pOver65 += p
             }
         }
-        // Recalculate pAwayOver25 cleanly
         pAwayOver25 = (3..10).sumOf { PoissonDerivedOddsEngine.poissonPmf(it, la) }
 
         val altSpreads = listOf(

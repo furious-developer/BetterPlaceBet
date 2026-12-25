@@ -95,7 +95,7 @@ val appModule = module {
     single { EspnLiveService(get(), get()) }
     single { AzuroService(get(), get()) }
 
-    // Local persistence
+    // Local persistence (strictly non-destructive migrations)
     single {
         Room.databaseBuilder(
             androidContext(),
@@ -103,7 +103,6 @@ val appModule = module {
             "betterplacebet.db"
         )
             .addMigrations(BetterPlaceBetDatabase.MIGRATION_1_2)
-            .fallbackToDestructiveMigration()
             .build()
     }
 
@@ -127,7 +126,7 @@ val appModule = module {
     single { ScannerRepository(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BetRepository(get(), get(), get(), get()) }
     single { WalletRepository(get(), get()) }
-    single { Web3WalletConnector(get(), get()) }
+    single { Web3WalletConnector(get(), get(), get()) }
     single { AiRepository(androidContext(), get(), get()) }
 
     // WorkManager
@@ -138,6 +137,6 @@ val appModule = module {
     // ViewModels
     viewModel { ScannerViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { AiAssistantViewModel(get(), get()) }
-    viewModel { BetTrackerViewModel(get(), get(), get(), get()) }
+    viewModel { BetTrackerViewModel(get(), get(), get(), get(), get()) }
     viewModel { WalletSettingsViewModel(get(), get(), get(), get(), get(), get()) }
 }

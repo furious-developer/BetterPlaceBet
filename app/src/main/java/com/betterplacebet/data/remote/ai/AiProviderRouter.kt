@@ -146,7 +146,7 @@ class AiProviderRouter(
             Analyze the user's anonymized betting ledger below. NEVER give generic gambling advice.
             Focus strictly on:
             1. CLV% vs ROI% divergence (identifying luck vs true edge).
-            2. Venue efficiency (impact of Croatian 5% MT + progressive tax on SuperSport/Favbet vs 0% tax on Roobet/Cloudbet/Polymarket).
+            2. Venue efficiency (impact of Croatian 5% MT + progressive tax on SuperSport/Favbet vs 0% tax on Roobet/Cloudbet/Polymarket/Azuro).
             3. Which sports & markets are generating positive CLV and where value is leaking.
             4. Bankroll sizing, exposure discipline, and concrete quantitative adjustments.
             Keep your report structured, crisp, and actionable.
@@ -190,7 +190,7 @@ class AiProviderRouter(
             appendLine("CRITICAL RULES:")
             appendLine("1. NEVER blindly predict who will win. Sports betting profit comes strictly from beating the sharp no-vig closing price (+EV / +CLV).")
             appendLine("2. $searchInstruction")
-            appendLine("3. Always account for venue friction when mentioned (Croatian SuperSport/Favbet 5% Manipulativni trošak + progressive 10–30% winnings tax vs 0% tax on Roobet, Cloudbet, Polymarket).")
+            appendLine("3. Always account for venue friction when mentioned (Croatian SuperSport/Favbet 5% Manipulativni trošak + progressive 10–30% winnings tax vs 0% tax on Roobet, Cloudbet, Polymarket, Azuro).")
             appendLine("4. Structure EVERY match analysis response clearly into these two mandatory sections:")
             appendLine("   ## Why Value Might Exist")
             appendLine("   (pricing discrepancies, stale lines, steam direction, market inefficiency, injury/fatigue edge)")

@@ -37,7 +37,7 @@ object ClvEngine {
         val totalRoi = if (totalStakedSettled > 0.0) (totalProfit / totalStakedSettled) * 100.0 else 0.0
         val winRate = if (settled.isNotEmpty()) (won.size.toDouble() / settled.size.toDouble()) * 100.0 else 0.0
 
-        val clvValues = bets.mapNotNull { it.clvPercent }
+        val clvValues = bets.filter { it.status != BetStatus.VOID }.mapNotNull { it.clvPercent }
         val avgClv = if (clvValues.isNotEmpty()) clvValues.average() else null
 
         val byBookmaker = BookmakerVenue.entries.map { venue ->
@@ -48,7 +48,7 @@ object ClvEngine {
             val venueStaked = venueSettled.sumOf { it.stakeEur }
             val venueProfit = venueSettled.sumOf { it.realizedProfitEur }
             val venueRoi = if (venueStaked > 0.0) (venueProfit / venueStaked) * 100.0 else 0.0
-            val venueClvs = venueBets.mapNotNull { it.clvPercent }
+            val venueClvs = venueBets.filter { it.status != BetStatus.VOID }.mapNotNull { it.clvPercent }
 
             BookmakerStats(
                 bookmaker = venue,

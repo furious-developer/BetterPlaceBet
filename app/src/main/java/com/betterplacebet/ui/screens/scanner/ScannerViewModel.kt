@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -125,10 +125,9 @@ class ScannerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TiltGuardStatus())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val cachedMatches: StateFlow<List<MatchOddsCard>> = combine(
-        _uiState,
-        prefs.settings
-    ) { state, _ -> state.selectedSport to state.marketFilter }
+    val cachedMatches: StateFlow<List<MatchOddsCard>> = _uiState
+        .map { it.selectedSport to it.marketFilter }
+        .distinctUntilChanged()
         .flatMapLatest { (sport, marketFilter) ->
             scannerRepository.observeCachedMatches(sport, marketFilter)
         }
@@ -137,6 +136,7 @@ class ScannerViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeLiveTape: StateFlow<List<LiveTapePoint>> = _uiState
         .map { it.activeLiveCenterCard?.eventId }
+        .distinctUntilChanged()
         .flatMapLatest { eventId ->
             if (eventId != null) scannerRepository.observeLiveTape(eventId) else flowOf(emptyList())
         }
@@ -166,8 +166,9 @@ class ScannerViewModel(
             updated[sport] = leagueApiKey
             current.copy(selectedLeagueKeys = updated)
         }
-        val label = sport.leagues.firstOrNull { it.apiKey == leagueApiKey }?.displayName ?: leagueApiKey
-        _uiState.value = _uiState.value.copy(statusBanner = "Aktivna liga: $label — klikni Refresh ili Live.")
+        val label = (dynamicLeagues.value[sport] ?: sport.leagues)
+            .firstOrNull { it.apiKey == leagueApiKey }?.displayName ?: leagueApiKey
+        _uiState.value = _uiState.value.copy(statusBanner = "Aktivna liga: $label — klikni Osvježi ili Uživo.")
     }
 
     fun selectMarketFilter(filter: MarketFilter) {
@@ -658,6 +659,11 @@ class ScannerViewModel(
                 applyTax = applyTax,
                 polymarketSlippagePercent = if (venue == BookmakerVenue.POLYMARKET) prefs.settings.value.polymarketSlippagePercent else 0.0
             )
+            val effectiveEvPercent = if (splitCount > 1 && sharpFairOdds != null && sharpFairOdds > 1.0) {
+                ((1.0 / sharpFairOdds) * taxCalc.netEffectiveOdds - 1.0) * 100.0
+            } else {
+                evPercent
+            }
             repeat(splitCount) { idx ->
                 val note = if (splitCount > 1) "HR Tax Split ${idx + 1}/$splitCount" else ""
                 betRepository.logBet(
@@ -673,15 +679,16 @@ class ScannerViewModel(
                         hrMtApplied = taxCalc.mtApplied,
                         hrTaxApplied = taxCalc.taxApplied,
                         sharpFairOddsAtPlacement = sharpFairOdds,
-                        evPercentAtPlacement = evPercent,
+                        evPercentAtPlacement = effectiveEvPercent,
                         notes = note
                     )
                 )
             }
             val splitLabel = if (splitCount > 1) " ($splitCount split listića)" else ""
-            // Phase 3: Schedule automatic pre-kickoff closing-line harvest if this match is in cache with future kickoff
+            // Phase 3: Schedule automatic pre-kickoff closing-line harvest with exact league key
+            val leagueKey = prefs.settings.value.activeLeagueKeyFor(sport)
             cachedMatches.value.firstOrNull { it.matchTitle.equals(matchName, ignoreCase = true) }?.let { card ->
-                backgroundScheduler.schedulePreKickoffClv(card.eventId, sport, card.commenceTimeEpochMs)
+                backgroundScheduler.schedulePreKickoffClv(card.eventId, sport, card.commenceTimeEpochMs, leagueKey)
             }
             _uiState.value = _uiState.value.copy(
                 statusBanner = "Spremljeno €${String.format(Locale.US, "%.2f", stakeEur)}$splitLabel na $selection @ ${String.format(Locale.US, "%.2f", rawOdds)} (${venue.displayName}). Auto-CLV zakazan prije početka."

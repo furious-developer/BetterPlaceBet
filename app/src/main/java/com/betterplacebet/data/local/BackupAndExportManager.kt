@@ -3,7 +3,10 @@ package com.betterplacebet.data.local
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.room.withTransaction
+import com.betterplacebet.domain.model.AiProviderType
 import com.betterplacebet.domain.model.BetRecord
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.SportType
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +25,29 @@ data class BackupNonSecretSettings(
     val kellyMultiplier: Double = 0.25,
     val maxBetCapPercent: Double = 3.0,
     val maxPortfolioExposurePercent: Double = 15.0,
+    val tiltGuardEnabled: Boolean = true,
+    val dailyStopLossPercent: Double = 5.0,
+    val weeklyStopLossPercent: Double = 12.0,
     val superSportMtDefault: Boolean = true,
     val superSportTaxDefault: Boolean = true,
     val favbetMtDefault: Boolean = true,
     val favbetTaxDefault: Boolean = true,
     val polymarketSlippagePercent: Double = 0.5,
+    val biometricLockEnabled: Boolean = false,
+    val azuroFrontendUrl: String = "https://bookmaker.xyz",
+    val azuroApiBaseUrl: String = "https://api.onchainfeed.org/api/v1/public",
+    val selectedLeagueKeys: Map<SportType, String> = SportType.entries.associateWith { it.oddsApiKey },
+    val enabledVenues: Set<BookmakerVenue> = setOf(
+        BookmakerVenue.AZURO,
+        BookmakerVenue.POLYMARKET,
+        BookmakerVenue.SUPERSPORT,
+        BookmakerVenue.FAVBET
+    ),
+    val includeEuOddsApiSoftBooks: Boolean = false,
+    val activeChatProvider: AiProviderType = AiProviderType.GEMINI,
+    val activeVisionProvider: AiProviderType = AiProviderType.GEMINI,
+    val useSeparateVisionProvider: Boolean = false,
+    val enableWebSearchGrounding: Boolean = true,
     val fiatBankrollEur: Double = 1000.0,
     val polygonPublicAddress: String = "",
     val solanaPublicAddress: String = "",
@@ -38,13 +59,15 @@ data class BackupNonSecretSettings(
 
 @Serializable
 data class FullBackupPayload(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val exportedAtEpochMs: Long = System.currentTimeMillis(),
     val appName: String = "BetterPlaceBet",
     val settings: BackupNonSecretSettings,
     val bets: List<BetEntity>,
     val oddsSnapshots: List<OddsSnapshotEntity>,
-    val chatMessages: List<ChatMessageEntity>
+    val chatMessages: List<ChatMessageEntity>,
+    val pinnedWatchlist: List<PinnedWatchlistEntity> = emptyList(),
+    val liveTapePoints: List<LiveTapePointEntity> = emptyList()
 )
 
 class BackupAndExportManager(
@@ -67,6 +90,8 @@ class BackupAndExportManager(
             val bets = database.betDao().getAllBetsSync()
             val snapshots = database.oddsSnapshotDao().getAllSnapshots()
             val chats = database.chatDao().getAllMessagesSync()
+            val watchlist = database.watchlistDao().getAllSync()
+            val liveTape = database.liveTapeDao().getAllSync()
 
             val payload = FullBackupPayload(
                 settings = BackupNonSecretSettings(
@@ -74,11 +99,24 @@ class BackupAndExportManager(
                     kellyMultiplier = currentSettings.kellyMultiplier,
                     maxBetCapPercent = currentSettings.maxBetCapPercent,
                     maxPortfolioExposurePercent = currentSettings.maxPortfolioExposurePercent,
+                    tiltGuardEnabled = currentSettings.tiltGuardEnabled,
+                    dailyStopLossPercent = currentSettings.dailyStopLossPercent,
+                    weeklyStopLossPercent = currentSettings.weeklyStopLossPercent,
                     superSportMtDefault = currentSettings.superSportMtDefault,
                     superSportTaxDefault = currentSettings.superSportTaxDefault,
                     favbetMtDefault = currentSettings.favbetMtDefault,
                     favbetTaxDefault = currentSettings.favbetTaxDefault,
                     polymarketSlippagePercent = currentSettings.polymarketSlippagePercent,
+                    biometricLockEnabled = currentSettings.biometricLockEnabled,
+                    azuroFrontendUrl = currentSettings.azuroFrontendUrl,
+                    azuroApiBaseUrl = currentSettings.azuroApiBaseUrl,
+                    selectedLeagueKeys = currentSettings.selectedLeagueKeys,
+                    enabledVenues = currentSettings.enabledVenues,
+                    includeEuOddsApiSoftBooks = currentSettings.includeEuOddsApiSoftBooks,
+                    activeChatProvider = currentSettings.activeChatProvider,
+                    activeVisionProvider = currentSettings.activeVisionProvider,
+                    useSeparateVisionProvider = currentSettings.useSeparateVisionProvider,
+                    enableWebSearchGrounding = currentSettings.enableWebSearchGrounding,
                     fiatBankrollEur = wallet.fiatBankrollEur,
                     polygonPublicAddress = wallet.polygonAddress,
                     solanaPublicAddress = wallet.solanaAddress,
@@ -89,7 +127,9 @@ class BackupAndExportManager(
                 ),
                 bets = bets,
                 oddsSnapshots = snapshots,
-                chatMessages = chats
+                chatMessages = chats,
+                pinnedWatchlist = watchlist,
+                liveTapePoints = liveTape
             )
 
             val encoded = prettyJson.encodeToString(payload)
@@ -108,11 +148,22 @@ class BackupAndExportManager(
             } ?: error("Unable to read backup file.")
 
             val payload = json.decodeFromString<FullBackupPayload>(raw)
-            database.betDao().clearAll()
-            database.betDao().insertAll(payload.bets)
-            database.oddsSnapshotDao().insertAll(payload.oddsSnapshots)
-            database.chatDao().clearAll()
-            database.chatDao().insertAll(payload.chatMessages)
+            database.withTransaction {
+                database.betDao().clearAll()
+                database.betDao().insertAll(payload.bets)
+                database.oddsSnapshotDao().clearAll()
+                database.oddsSnapshotDao().insertAll(payload.oddsSnapshots)
+                database.chatDao().clearAll()
+                database.chatDao().insertAll(payload.chatMessages)
+                database.watchlistDao().clearAll()
+                if (payload.pinnedWatchlist.isNotEmpty()) {
+                    database.watchlistDao().upsertAll(payload.pinnedWatchlist)
+                }
+                database.liveTapeDao().clearAll()
+                if (payload.liveTapePoints.isNotEmpty()) {
+                    database.liveTapeDao().insertAll(payload.liveTapePoints)
+                }
+            }
 
             val s = payload.settings
             prefs.updateSettings { current ->
@@ -121,11 +172,24 @@ class BackupAndExportManager(
                     kellyMultiplier = s.kellyMultiplier,
                     maxBetCapPercent = s.maxBetCapPercent,
                     maxPortfolioExposurePercent = s.maxPortfolioExposurePercent,
+                    tiltGuardEnabled = s.tiltGuardEnabled,
+                    dailyStopLossPercent = s.dailyStopLossPercent,
+                    weeklyStopLossPercent = s.weeklyStopLossPercent,
                     superSportMtDefault = s.superSportMtDefault,
                     superSportTaxDefault = s.superSportTaxDefault,
                     favbetMtDefault = s.favbetMtDefault,
                     favbetTaxDefault = s.favbetTaxDefault,
                     polymarketSlippagePercent = s.polymarketSlippagePercent,
+                    biometricLockEnabled = s.biometricLockEnabled,
+                    azuroFrontendUrl = s.azuroFrontendUrl,
+                    azuroApiBaseUrl = s.azuroApiBaseUrl,
+                    selectedLeagueKeys = s.selectedLeagueKeys,
+                    enabledVenues = s.enabledVenues.ifEmpty { current.enabledVenues },
+                    includeEuOddsApiSoftBooks = s.includeEuOddsApiSoftBooks,
+                    activeChatProvider = s.activeChatProvider,
+                    activeVisionProvider = s.activeVisionProvider,
+                    useSeparateVisionProvider = s.useSeparateVisionProvider,
+                    enableWebSearchGrounding = s.enableWebSearchGrounding,
                     backgroundScanEnabled = s.backgroundScanEnabled,
                     backgroundScanIntervalMinutes = s.backgroundScanIntervalMinutes,
                     backgroundScanSport = s.backgroundScanSport,

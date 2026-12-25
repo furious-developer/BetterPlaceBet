@@ -57,9 +57,12 @@ class WalletSettingsViewModel(
             PortfolioSummary(1000.0, 0.0, 0.0, 1000.0, 0.0, 0.0, null, 0, 0, 0.0, emptyList())
         )
 
+    val isEncryptedStorageActive: Boolean
+        get() = prefs.isEncryptedStorageActive
+
     fun saveFiatBankroll(eur: Double) {
         walletRepository.updateFiatBankroll(eur)
-        _uiState.value = _uiState.value.copy(statusMessage = "Fiat bankroll updated.")
+        _uiState.value = _uiState.value.copy(statusMessage = "Fiat bankroll ažuriran.")
     }
 
     fun savePublicAddresses(polygonAddr: String, solanaAddr: String) {
@@ -67,13 +70,13 @@ class WalletSettingsViewModel(
             .onSuccess {
                 walletConnector.refreshStateFromPrefs()
                 _uiState.value = _uiState.value.copy(
-                    statusMessage = "Read-only public wallet addresses saved securely.",
+                    statusMessage = "Read-only javne adrese sigurno spremljene.",
                     errorMessage = null
                 )
             }
             .onFailure { err ->
                 _uiState.value = _uiState.value.copy(
-                    errorMessage = err.message ?: "Invalid public wallet address.",
+                    errorMessage = err.message ?: "Neispravna javna adresa novčanika.",
                     statusMessage = null
                 )
             }
@@ -137,13 +140,13 @@ class WalletSettingsViewModel(
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         isSyncingWallets = false,
-                        statusMessage = "On-chain Polygon & Solana read-only balances synced."
+                        statusMessage = "On-chain Polygon & Solana balansi sinkronizirani."
                     )
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isSyncingWallets = false,
-                        errorMessage = err.message ?: "RPC balance fetch failed."
+                        errorMessage = err.message ?: "Dohvat RPC balansa nije uspio."
                     )
                 }
         }
@@ -151,7 +154,7 @@ class WalletSettingsViewModel(
 
     fun updateOddsApiKey(key: String) {
         prefs.updateSettings { it.copy(oddsApiKey = key) }
-        _uiState.value = _uiState.value.copy(statusMessage = "The Odds API key encrypted & saved.")
+        _uiState.value = _uiState.value.copy(statusMessage = "The Odds API ključ šifriran i spremljen.")
     }
 
     fun updateRiskAndMath(
@@ -184,7 +187,7 @@ class WalletSettingsViewModel(
                 polymarketSlippagePercent = polymarketSlippage.coerceIn(0.0, 10.0)
             )
         }
-        _uiState.value = _uiState.value.copy(statusMessage = "Risk, Tilt Guard & devigging settings saved.")
+        _uiState.value = _uiState.value.copy(statusMessage = "Rizik, Tilt Guard i devig postavke spremljene.")
     }
 
     fun updateBackgroundScanner(
@@ -204,9 +207,9 @@ class WalletSettingsViewModel(
         backgroundScheduler.syncSchedule(enabled, intervalMinutes)
         _uiState.value = _uiState.value.copy(
             statusMessage = if (enabled) {
-                "Background scanner enabled for ${sport.displayName} every ${intervalMinutes}m."
+                "Pozadinski skener uključen za ${sport.displayName} svakih ${intervalMinutes} min (min +${String.format(java.util.Locale.US, "%.1f", minEvPercent.coerceIn(0.5, 20.0))}% EV)."
             } else {
-                "Background scanner disabled (0 background API calls)."
+                "Pozadinski skener isključen (0 pozadinskih API poziva)."
             }
         )
     }
@@ -217,7 +220,7 @@ class WalletSettingsViewModel(
             map[config.providerType] = config
             current.copy(providers = map)
         }
-        _uiState.value = _uiState.value.copy(statusMessage = "${config.providerType.displayName} config saved.")
+        _uiState.value = _uiState.value.copy(statusMessage = "${config.providerType.displayName} konfiguracija spremljena.")
     }
 
     fun updateActiveAiSelection(
@@ -239,7 +242,7 @@ class WalletSettingsViewModel(
     fun toggleBiometricLock(enabled: Boolean) {
         prefs.updateSettings { it.copy(biometricLockEnabled = enabled) }
         _uiState.value = _uiState.value.copy(
-            statusMessage = if (enabled) "Samsung Biometric Lock enabled." else "Biometric Lock disabled."
+            statusMessage = if (enabled) "Biometrijska zaštita uključena." else "Biometrijska zaštita isključena."
         )
     }
 
@@ -270,7 +273,7 @@ class WalletSettingsViewModel(
                 azuroApiBaseUrl = apiBaseUrl.ifBlank { "https://api.onchainfeed.org/api/v1/public" }
             )
         }
-        _uiState.value = _uiState.value.copy(statusMessage = "Azuro Web3 configuration saved.")
+        _uiState.value = _uiState.value.copy(statusMessage = "Azuro Web3 konfiguracija spremljena.")
     }
 
     fun testAiProvider(type: AiProviderType) {
@@ -292,12 +295,12 @@ class WalletSettingsViewModel(
             betRepository.exportJsonBackup(uri)
                 .onSuccess { count ->
                     _uiState.value = _uiState.value.copy(
-                        statusMessage = "Exported full local JSON backup ($count bets + snapshots + settings).",
+                        statusMessage = "Izvezen lokalni JSON backup ($count oklada + snimke + watchlist + postavke).",
                         errorMessage = null
                     )
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(errorMessage = "Backup failed: ${err.message}")
+                    _uiState.value = _uiState.value.copy(errorMessage = "Backup nije uspio: ${err.message}")
                 }
         }
     }
@@ -306,13 +309,19 @@ class WalletSettingsViewModel(
         viewModelScope.launch {
             betRepository.importJsonBackup(uri)
                 .onSuccess { count ->
+                    walletConnector.refreshStateFromPrefs()
+                    val restored = prefs.settings.value
+                    backgroundScheduler.syncSchedule(
+                        restored.backgroundScanEnabled,
+                        restored.backgroundScanIntervalMinutes
+                    )
                     _uiState.value = _uiState.value.copy(
-                        statusMessage = "Restored backup successfully ($count bets & settings loaded).",
+                        statusMessage = "Backup uspješno vraćen ($count oklada, watchlist i postavke učitane).",
                         errorMessage = null
                     )
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(errorMessage = "Restore failed: ${err.message}")
+                    _uiState.value = _uiState.value.copy(errorMessage = "Povrat nije uspio: ${err.message}")
                 }
         }
     }

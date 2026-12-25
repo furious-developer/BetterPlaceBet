@@ -18,6 +18,7 @@ import com.betterplacebet.domain.model.LiveMatchInfo
 import com.betterplacebet.domain.model.MonteCarloReport
 import com.betterplacebet.domain.model.PortfolioSummary
 import com.betterplacebet.domain.model.SportType
+import com.betterplacebet.worker.BackgroundScannerScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,14 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class TrackerFilter(val label: String) {
-    ALL("All"),
-    PENDING("Open / Pending"),
-    SETTLED("Settled")
-}
-
 data class BetTrackerUiState(
-    val filter: TrackerFilter = TrackerFilter.ALL,
     val isAuditing: Boolean = false,
     val isCheckingAutoSettle: Boolean = false,
     val isSyncingAzuro: Boolean = false,
@@ -48,7 +42,8 @@ class BetTrackerViewModel(
     private val betRepository: BetRepository,
     private val aiRepository: AiRepository,
     private val scannerRepository: ScannerRepository,
-    prefs: SecurePreferencesManager
+    private val prefs: SecurePreferencesManager,
+    private val backgroundScheduler: BackgroundScannerScheduler
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = prefs.settings
@@ -79,10 +74,6 @@ class BetTrackerViewModel(
             )
         )
 
-    fun setFilter(filter: TrackerFilter) {
-        _uiState.value = _uiState.value.copy(filter = filter)
-    }
-
     fun addManualBet(
         matchName: String,
         sport: SportType,
@@ -98,21 +89,24 @@ class BetTrackerViewModel(
         notes: String
     ) {
         viewModelScope.launch {
+            val currentSettings = prefs.settings.value
             val taxCalc = CroatianTaxEngine.calculate(
                 stakeEur = stakeEur,
                 rawOdds = rawOdds,
                 venue = venue,
                 applyMt = applyMt,
-                applyTax = applyTax
+                applyTax = applyTax,
+                polymarketSlippagePercent = if (venue == BookmakerVenue.POLYMARKET) currentSettings.polymarketSlippagePercent else 0.0
             )
             val evPct = sharpFairOdds?.takeIf { it > 1.0 }?.let { fair ->
                 ((1.0 / fair) * taxCalc.netEffectiveOdds - 1.0) * 100.0
             }
+            val cleanMatch = matchName.trim()
             betRepository.logBet(
                 BetRecord(
-                    matchName = matchName.trim(),
+                    matchName = cleanMatch,
                     sport = sport,
-                    market = market.trim().ifBlank { "Main Line" },
+                    market = market.trim().ifBlank { "Glavno tržište" },
                     selection = selection.trim(),
                     bookmaker = venue,
                     stakeEur = stakeEur,
@@ -126,7 +120,22 @@ class BetTrackerViewModel(
                     notes = notes.trim()
                 )
             )
-            _uiState.value = _uiState.value.copy(statusMessage = "Bet logged to tracker.")
+            // Schedule pre-kickoff CLV harvest if the match has a known upcoming kickoff time
+            val matchLower = cleanMatch.lowercase()
+            val matchedFuture = liveScores.value.firstOrNull { lv ->
+                val ht = lv.homeTeam.lowercase().split(" ").filter { it.length >= 4 }
+                val at = lv.awayTeam.lowercase().split(" ").filter { it.length >= 4 }
+                lv.startTimeEpochMs != null && ht.any { matchLower.contains(it) } && at.any { matchLower.contains(it) }
+            }
+            matchedFuture?.startTimeEpochMs?.let { kickoffMs ->
+                backgroundScheduler.schedulePreKickoffClv(
+                    matchKey = cleanMatch,
+                    sport = sport,
+                    commenceTimeEpochMs = kickoffMs,
+                    leagueKey = currentSettings.activeLeagueKeyFor(sport)
+                )
+            }
+            _uiState.value = _uiState.value.copy(statusMessage = "Oklada spremljena u evidenciju.")
         }
     }
 
@@ -140,7 +149,7 @@ class BetTrackerViewModel(
         if (closingOdds <= 1.0) return
         viewModelScope.launch {
             betRepository.updateClosingSharpOdds(betId, closingOdds)
-            _uiState.value = _uiState.value.copy(statusMessage = "Closing sharp fair odds updated — CLV% recalculated.")
+            _uiState.value = _uiState.value.copy(statusMessage = "Završna sharp fair kvota ažurirana — CLV% preračunat.")
         }
     }
 
@@ -168,7 +177,7 @@ class BetTrackerViewModel(
             _uiState.value = _uiState.value.copy(
                 isCheckingAutoSettle = false,
                 autoSettleCandidates = candidates,
-                statusMessage = if (candidates.isEmpty()) "ESPN live scores synced — no newly finished pending bets found." else null
+                statusMessage = if (candidates.isEmpty()) "ESPN rezultati sinkronizirani — nema novo završenih otvorenih oklada." else null
             )
         }
     }
@@ -180,7 +189,7 @@ class BetTrackerViewModel(
             }
             _uiState.value = _uiState.value.copy(
                 autoSettleCandidates = emptyList(),
-                statusMessage = "Auto-settled ${candidates.size} bet(s) from final ESPN scores."
+                statusMessage = "Automatski zaključeno ${candidates.size} oklada prema ESPN rezultatima."
             )
         }
     }
@@ -197,13 +206,13 @@ class BetTrackerViewModel(
                 .onSuccess { count ->
                     _uiState.value = _uiState.value.copy(
                         isSyncingAzuro = false,
-                        statusMessage = if (count > 0) "Imported $count on-chain Azuro bet(s) from Polygon." else "Azuro on-chain bets already up to date."
+                        statusMessage = if (count > 0) "Uvezeno $count on-chain Azuro oklada s Polygona." else "Azuro on-chain oklade su već ažurne."
                     )
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isSyncingAzuro = false,
-                        errorMessage = err.message ?: "Azuro on-chain bet sync failed."
+                        errorMessage = err.message ?: "Sinkronizacija Azuro oklada nije uspjela."
                     )
                 }
         }
@@ -226,7 +235,7 @@ class BetTrackerViewModel(
     fun runAiPerformanceAudit() {
         val currentBets = bets.value
         if (currentBets.isEmpty()) {
-            _uiState.value = _uiState.value.copy(errorMessage = "Log at least 1 bet before running an AI Performance Audit.")
+            _uiState.value = _uiState.value.copy(errorMessage = "Zabilježi barem 1 okladu prije AI audita portfelja.")
             return
         }
         viewModelScope.launch {
@@ -242,7 +251,7 @@ class BetTrackerViewModel(
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isAuditing = false,
-                        errorMessage = err.message ?: "AI Performance Audit failed."
+                        errorMessage = err.message ?: "AI audit portfelja nije uspio."
                     )
                 }
         }
@@ -257,7 +266,7 @@ class BetTrackerViewModel(
             betRepository.exportCsvShareUri()
                 .onSuccess { uri -> onShareReady(uri) }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(errorMessage = err.message ?: "CSV export failed.")
+                    _uiState.value = _uiState.value.copy(errorMessage = err.message ?: "Izvoz CSV datoteke nije uspio.")
                 }
         }
     }

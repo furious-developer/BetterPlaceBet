@@ -48,6 +48,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.betterplacebet.domain.math.ArbitrageAndBonusEngine
 import com.betterplacebet.domain.math.LiveHedgeAndParlayEngine
+import com.betterplacebet.domain.model.AppSettings
 import com.betterplacebet.domain.model.ArbLegInput
 import com.betterplacebet.domain.model.BonusMode
 import com.betterplacebet.domain.model.BookmakerVenue
@@ -55,9 +56,21 @@ import com.betterplacebet.domain.model.ParlayLegInput
 import com.betterplacebet.ui.theme.TerminalColors
 import java.util.Locale
 
+private fun defaultMtFor(venue: BookmakerVenue, settings: AppSettings): Boolean = when (venue) {
+    BookmakerVenue.SUPERSPORT -> settings.superSportMtDefault
+    BookmakerVenue.FAVBET -> settings.favbetMtDefault
+    else -> false
+}
+
+private fun defaultTaxFor(venue: BookmakerVenue, settings: AppSettings): Boolean = when (venue) {
+    BookmakerVenue.SUPERSPORT -> settings.superSportTaxDefault
+    BookmakerVenue.FAVBET -> settings.favbetTaxDefault
+    else -> false
+}
+
 @Composable
 fun CalculatorsDialog(
-    polymarketSlippageDefault: Double,
+    settings: AppSettings,
     initialTab: Int = 0,
     initialParlayLegs: List<ParlayLegInput>? = null,
     onDismiss: () -> Unit
@@ -104,9 +117,9 @@ fun CalculatorsDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when (selectedTab) {
-                        0 -> ArbitrageCalculatorSection(polymarketSlippageDefault)
-                        1 -> BonusHedgeCalculatorSection(polymarketSlippageDefault)
-                        else -> ParlaySimulatorSection(polymarketSlippageDefault, initialParlayLegs)
+                        0 -> ArbitrageCalculatorSection(settings)
+                        1 -> BonusHedgeCalculatorSection(settings)
+                        else -> ParlaySimulatorSection(settings, initialParlayLegs)
                     }
                 }
             }
@@ -122,12 +135,12 @@ private data class EditableParlayLeg(
 
 @Composable
 private fun ParlaySimulatorSection(
-    polymarketSlippageDefault: Double,
+    settings: AppSettings,
     initialParlayLegs: List<ParlayLegInput>? = null
 ) {
     var venue by remember { mutableStateOf(BookmakerVenue.SUPERSPORT) }
-    var applyMt by remember { mutableStateOf(true) }
-    var applyTax by remember { mutableStateOf(true) }
+    var applyMt by remember { mutableStateOf(defaultMtFor(BookmakerVenue.SUPERSPORT, settings)) }
+    var applyTax by remember { mutableStateOf(defaultTaxFor(BookmakerVenue.SUPERSPORT, settings)) }
     var totalStakeText by remember { mutableStateOf("50") }
 
     val legs = remember(initialParlayLegs) {
@@ -156,8 +169,8 @@ private fun ParlaySimulatorSection(
                 selected = venue == v,
                 onClick = {
                     venue = v
-                    applyMt = v.defaultMtEnabled
-                    applyTax = v.defaultTaxEnabled
+                    applyMt = defaultMtFor(v, settings)
+                    applyTax = defaultTaxFor(v, settings)
                 }
             )
         }
@@ -239,7 +252,7 @@ private fun ParlaySimulatorSection(
             venue = venue,
             applyMt = applyMt,
             applyTax = applyTax,
-            polymarketSlippagePercent = if (venue == BookmakerVenue.POLYMARKET) polymarketSlippageDefault else 0.0
+            polymarketSlippagePercent = if (venue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0
         )
 
         TerminalCard(
@@ -296,14 +309,14 @@ private fun ParlaySimulatorSection(
 }
 
 @Composable
-private fun ArbitrageCalculatorSection(polymarketSlippageDefault: Double) {
+private fun ArbitrageCalculatorSection(settings: AppSettings) {
     var isThreeWay by remember { mutableStateOf(false) }
     var totalStakeText by remember { mutableStateOf("200") }
 
     var leg1Odds by remember { mutableStateOf("2.25") }
     var leg1Venue by remember { mutableStateOf(BookmakerVenue.SUPERSPORT) }
-    var leg1Mt by remember { mutableStateOf(true) }
-    var leg1Tax by remember { mutableStateOf(true) }
+    var leg1Mt by remember { mutableStateOf(defaultMtFor(BookmakerVenue.SUPERSPORT, settings)) }
+    var leg1Tax by remember { mutableStateOf(defaultTaxFor(BookmakerVenue.SUPERSPORT, settings)) }
 
     var leg2Odds by remember { mutableStateOf("2.15") }
     var leg2Venue by remember { mutableStateOf(BookmakerVenue.CLOUDBET) }
@@ -333,7 +346,7 @@ private fun ArbitrageCalculatorSection(polymarketSlippageDefault: Double) {
         oddsText = leg1Odds,
         onOddsChange = { leg1Odds = it },
         venue = leg1Venue,
-        onVenueChange = { leg1Venue = it; leg1Mt = it.defaultMtEnabled; leg1Tax = it.defaultTaxEnabled },
+        onVenueChange = { leg1Venue = it; leg1Mt = defaultMtFor(it, settings); leg1Tax = defaultTaxFor(it, settings) },
         mt = leg1Mt,
         onMtChange = { leg1Mt = it },
         tax = leg1Tax,
@@ -345,7 +358,7 @@ private fun ArbitrageCalculatorSection(polymarketSlippageDefault: Double) {
         oddsText = leg2Odds,
         onOddsChange = { leg2Odds = it },
         venue = leg2Venue,
-        onVenueChange = { leg2Venue = it; leg2Mt = it.defaultMtEnabled; leg2Tax = it.defaultTaxEnabled },
+        onVenueChange = { leg2Venue = it; leg2Mt = defaultMtFor(it, settings); leg2Tax = defaultTaxFor(it, settings) },
         mt = leg2Mt,
         onMtChange = { leg2Mt = it },
         tax = leg2Tax,
@@ -358,7 +371,7 @@ private fun ArbitrageCalculatorSection(polymarketSlippageDefault: Double) {
             oddsText = leg3Odds,
             onOddsChange = { leg3Odds = it },
             venue = leg3Venue,
-            onVenueChange = { leg3Venue = it; leg3Mt = it.defaultMtEnabled; leg3Tax = it.defaultTaxEnabled },
+            onVenueChange = { leg3Venue = it; leg3Mt = defaultMtFor(it, settings); leg3Tax = defaultTaxFor(it, settings) },
             mt = leg3Mt,
             onMtChange = { leg3Mt = it },
             tax = leg3Tax,
@@ -373,10 +386,10 @@ private fun ArbitrageCalculatorSection(polymarketSlippageDefault: Double) {
 
     if (o1 != null && o2 != null && (!isThreeWay || o3 != null)) {
         val inputs = buildList {
-            add(ArbLegInput("Leg 1", o1, leg1Venue, leg1Mt, leg1Tax, if (leg1Venue == BookmakerVenue.POLYMARKET) polymarketSlippageDefault else 0.0))
-            add(ArbLegInput(if (isThreeWay) "Draw" else "Leg 2", o2, leg2Venue, leg2Mt, leg2Tax, if (leg2Venue == BookmakerVenue.POLYMARKET) polymarketSlippageDefault else 0.0))
+            add(ArbLegInput("Leg 1", o1, leg1Venue, leg1Mt, leg1Tax, if (leg1Venue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0))
+            add(ArbLegInput(if (isThreeWay) "Draw" else "Leg 2", o2, leg2Venue, leg2Mt, leg2Tax, if (leg2Venue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0))
             if (isThreeWay && o3 != null) {
-                add(ArbLegInput("Leg 3", o3, leg3Venue, leg3Mt, leg3Tax, if (leg3Venue == BookmakerVenue.POLYMARKET) polymarketSlippageDefault else 0.0))
+                add(ArbLegInput("Leg 3", o3, leg3Venue, leg3Mt, leg3Tax, if (leg3Venue == BookmakerVenue.POLYMARKET) settings.polymarketSlippagePercent else 0.0))
             }
         }
         val result = ArbitrageAndBonusEngine.calculateArbitrage(inputs, stakeVal)
@@ -456,17 +469,17 @@ private fun ArbLegEditor(
 }
 
 @Composable
-private fun BonusHedgeCalculatorSection(polymarketSlippageDefault: Double) {
+private fun BonusHedgeCalculatorSection(settings: AppSettings) {
     var mode by remember { mutableStateOf(BonusMode.FREEBET_SNR) }
     var bonusStakeText by remember { mutableStateOf("50") }
     var backVenue by remember { mutableStateOf(BookmakerVenue.SUPERSPORT) }
     var backOddsText by remember { mutableStateOf("5.00") }
     var backMt by remember { mutableStateOf(false) }
-    var backTax by remember { mutableStateOf(true) }
+    var backTax by remember { mutableStateOf(defaultTaxFor(BookmakerVenue.SUPERSPORT, settings)) }
 
-    var hedgeVenue by remember { mutableStateOf(BookmakerVenue.CLOUDBET) }
+    var hedgeVenue by remember { mutableStateOf(BookmakerVenue.AZURO) }
     var hedgeOddsText by remember { mutableStateOf("1.24") }
-    var hedgeSlippageText by remember { mutableStateOf(String.format(Locale.US, "%.1f", polymarketSlippageDefault)) }
+    var hedgeSlippageText by remember { mutableStateOf("0.0") }
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = mode == BonusMode.FREEBET_SNR, onClick = { mode = BonusMode.FREEBET_SNR }, label = { Text("Freebet (SNR)", fontSize = 11.sp) })
@@ -478,7 +491,7 @@ private fun BonusHedgeCalculatorSection(polymarketSlippageDefault: Double) {
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             BookmakerVenue.entries.forEach { v ->
-                VenueChip(venue = v, selected = backVenue == v, onClick = { backVenue = v; backTax = v.defaultTaxEnabled; backMt = false })
+                VenueChip(venue = v, selected = backVenue == v, onClick = { backVenue = v; backTax = defaultTaxFor(v, settings); backMt = false })
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -501,17 +514,30 @@ private fun BonusHedgeCalculatorSection(polymarketSlippageDefault: Double) {
     }
 
     TerminalCard(containerColor = TerminalColors.Bg) {
-        Text("HEDGE LEG (Cloudbet / Polymarket)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
+        Text("HEDGE LEG (Azuro / Cloudbet / Polymarket)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(BookmakerVenue.CLOUDBET, BookmakerVenue.POLYMARKET, BookmakerVenue.ROOBET, BookmakerVenue.SUPERSPORT, BookmakerVenue.FAVBET).forEach { v ->
-                VenueChip(venue = v, selected = hedgeVenue == v, onClick = { hedgeVenue = v })
+            listOf(BookmakerVenue.AZURO, BookmakerVenue.CLOUDBET, BookmakerVenue.POLYMARKET, BookmakerVenue.ROOBET, BookmakerVenue.SUPERSPORT, BookmakerVenue.FAVBET).forEach { v ->
+                VenueChip(
+                    venue = v,
+                    selected = hedgeVenue == v,
+                    onClick = {
+                        hedgeVenue = v
+                        hedgeSlippageText = if (v == BookmakerVenue.POLYMARKET) {
+                            String.format(Locale.US, "%.1f", settings.polymarketSlippagePercent)
+                        } else {
+                            "0.0"
+                        }
+                    }
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(value = hedgeOddsText, onValueChange = { hedgeOddsText = it }, label = { Text("Hedge Odds") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = hedgeSlippageText, onValueChange = { hedgeSlippageText = it }, label = { Text("Slippage %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            if (!hedgeVenue.isCroatianDomestic) {
+                OutlinedTextField(value = hedgeSlippageText, onValueChange = { hedgeSlippageText = it }, label = { Text("Slippage / Fee %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+            }
         }
     }
 
@@ -530,9 +556,9 @@ private fun BonusHedgeCalculatorSection(polymarketSlippageDefault: Double) {
             backApplyTax = backTax,
             hedgeRawOdds = hOdds,
             hedgeVenue = hedgeVenue,
-            hedgeApplyMt = hedgeVenue.defaultMtEnabled,
-            hedgeApplyTax = hedgeVenue.defaultTaxEnabled,
-            hedgeSlippageOrCommissionPercent = if (hedgeVenue == BookmakerVenue.POLYMARKET) slip else 0.0
+            hedgeApplyMt = defaultMtFor(hedgeVenue, settings),
+            hedgeApplyTax = defaultTaxFor(hedgeVenue, settings),
+            hedgeSlippageOrCommissionPercent = if (!hedgeVenue.isCroatianDomestic) slip else 0.0
         )
 
         TerminalCard(containerColor = TerminalColors.SurfaceElevated, borderColor = TerminalColors.EvGreen.copy(alpha = 0.7f)) {

@@ -484,11 +484,6 @@ private fun BetterPlaceBetRoot(
                             onOpenLeaguePicker = { showLeaguePickerSheet = true },
                             onOpenFilters = { showFilterSheet = true },
                             onOpenTradeTicket = { activeTicket = it },
-                            onOpenCalculators = {
-                                calcInitialTab = 0
-                                calcInitialParlayLegs = null
-                                showCalculators = true
-                            },
                             onOpenMatchDetail = { card, initialTab -> activeDetailCard = card to initialTab },
                             onOpenWalletConnect = { showWalletConnectSheet = true }
                         )
@@ -641,6 +636,25 @@ private fun BetterPlaceBetRoot(
                         Text("Sakrij efikasna tržišta bez detektirane vrijednosti", fontSize = 10.sp, color = TerminalColors.TextSecondary)
                     }
                     Switch(checked = uiState.onlyEdgeSignals, onCheckedChange = { scannerVm.toggleOnlyEdgeSignals() })
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Samo praćene utakmice (Watchlist ★)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Prikaži isključivo utakmice označene zvjezdicom", fontSize = 10.sp, color = TerminalColors.TextSecondary)
+                    }
+                    Switch(checked = uiState.onlyWatchlist, onCheckedChange = { scannerVm.toggleOnlyWatchlist() })
+                }
+
+                Text("Vremenski raspon (Time Horizon)", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimeHorizonFilter.entries.forEach { th ->
+                        FilterChip(
+                            selected = uiState.timeHorizon == th,
+                            onClick = { scannerVm.selectTimeHorizon(th) },
+                            label = { Text(th.label, fontSize = 11.sp) }
+                        )
+                    }
                 }
 
                 Text("Vrsta tržišta", fontSize = 11.sp, color = TerminalColors.TextSecondary)
@@ -801,7 +815,7 @@ private fun BetterPlaceBetRoot(
 
     if (showCalculators) {
         CalculatorsDialog(
-            polymarketSlippageDefault = settings.polymarketSlippagePercent,
+            settings = settings,
             initialTab = calcInitialTab,
             initialParlayLegs = calcInitialParlayLegs,
             onDismiss = { showCalculators = false }

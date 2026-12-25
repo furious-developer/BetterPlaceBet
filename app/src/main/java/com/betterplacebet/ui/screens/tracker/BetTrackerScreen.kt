@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.betterplacebet.domain.math.EdgeProfileEngine
+import com.betterplacebet.domain.model.AppSettings
 import com.betterplacebet.domain.model.BetRecord
 import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.BookmakerVenue
@@ -492,6 +493,7 @@ fun BetTrackerScreen(
 
     if (showManualBetDialog) {
         ManualBetDialog(
+            settings = settings,
             onSave = { match, sport, market, sel, venue, stake, rawOdds, mt, tax, fair, close, notes ->
                 viewModel.addManualBet(match, sport, market, sel, venue, stake, rawOdds, mt, tax, fair, close, notes)
                 showManualBetDialog = false
@@ -702,6 +704,7 @@ private fun BetLedgerCard(
 
 @Composable
 private fun ManualBetDialog(
+    settings: AppSettings,
     onSave: (
         matchName: String,
         sport: SportType,
@@ -725,8 +728,8 @@ private fun ManualBetDialog(
     var venue by remember { mutableStateOf(BookmakerVenue.SUPERSPORT) }
     var stakeText by remember { mutableStateOf("25") }
     var rawOddsText by remember { mutableStateOf("2.25") }
-    var applyMt by remember { mutableStateOf(true) }
-    var applyTax by remember { mutableStateOf(true) }
+    var applyMt by remember { mutableStateOf(settings.superSportMtDefault) }
+    var applyTax by remember { mutableStateOf(settings.superSportTaxDefault) }
     var fairOddsText by remember { mutableStateOf("") }
     var closeOddsText by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -734,7 +737,7 @@ private fun ManualBetDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = TerminalColors.Surface,
-        title = { Text("Log Manual Bet", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen) },
+        title = { Text("Dodaj ručnu okladu", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreen) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -744,8 +747,16 @@ private fun ManualBetDialog(
                     BookmakerVenue.entries.forEach { v ->
                         VenueChip(venue = v, selected = venue == v, onClick = {
                             venue = v
-                            applyMt = v.defaultMtEnabled
-                            applyTax = v.defaultTaxEnabled
+                            applyMt = when (v) {
+                                BookmakerVenue.SUPERSPORT -> settings.superSportMtDefault
+                                BookmakerVenue.FAVBET -> settings.favbetMtDefault
+                                else -> false
+                            }
+                            applyTax = when (v) {
+                                BookmakerVenue.SUPERSPORT -> settings.superSportTaxDefault
+                                BookmakerVenue.FAVBET -> settings.favbetTaxDefault
+                                else -> false
+                            }
                         })
                     }
                 }

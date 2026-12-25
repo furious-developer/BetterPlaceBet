@@ -1,10 +1,10 @@
-# BetterPlaceBet (Android · v3.0.0)
+# BetterPlaceBet (Android · v4.1.0)
 
 Quantitative **+EV, Arbitrage, Matched Betting, CLV, Live Match Center, and Non-Custodial Web3 (Polymarket & Azuro)** sports betting workbench running 100% locally on Android with zero custom backend server.
 
 ## Stack
-- **Language & UI:** Kotlin 2.0, Jetpack Compose (Material 3 dark trading-terminal theme), Canvas charts
-- **Local Persistence & Security:** Room SQLite (with non-destructive migrations), AES-256 `EncryptedSharedPreferences`, Samsung `BiometricPrompt`
+- **Language & UI:** Kotlin 2.0, Jetpack Compose (Material 3 Carbon & Champagne Emerald 4-tab UI), Canvas charts
+- **Local Persistence & Security:** Room SQLite (strictly non-destructive migrations), AES-256 `EncryptedSharedPreferences`, Samsung `BiometricPrompt`
 - **Networking & DI:** Retrofit / OkHttp, Kotlinx Serialization, Coroutines, Koin, WorkManager
 - **Target:** `minSdk = 26`, `targetSdk = 35`
 

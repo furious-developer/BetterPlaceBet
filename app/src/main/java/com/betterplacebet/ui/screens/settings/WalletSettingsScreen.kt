@@ -140,6 +140,15 @@ fun WalletSettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!viewModel.isEncryptedStorageActive) {
+                item {
+                    TerminalBanner(
+                        message = "Upozorenje: Android Keystore enkripcija nije dostupna na uređaju — postavke koriste lokalnu fallback pohranu.",
+                        isError = true,
+                        onDismiss = {}
+                    )
+                }
+            }
             uiState.errorMessage?.let { err ->
                 item { TerminalBanner(err, isError = true, onDismiss = viewModel::dismissMessages) }
             }
@@ -519,6 +528,8 @@ private fun ApiAndAiSettingsSheet(
     val uiState by viewModel.uiState.collectAsState()
 
     var oddsKeyInput by remember(settings.oddsApiKey) { mutableStateOf(settings.oddsApiKey) }
+    var azuroFrontendInput by remember(settings.azuroFrontendUrl) { mutableStateOf(settings.azuroFrontendUrl) }
+    var azuroApiInput by remember(settings.azuroApiBaseUrl) { mutableStateOf(settings.azuroApiBaseUrl) }
     var selectedAiEditor by remember { mutableStateOf(settings.activeChatProvider) }
     val currentProviderCfg = settings.providers[selectedAiEditor] ?: AiProviderSettings(selectedAiEditor)
 
@@ -688,6 +699,29 @@ private fun ApiAndAiSettingsSheet(
                     backgroundColor = if (ok) TerminalColors.EvGreenBg else TerminalColors.NegRedBg
                 )
             }
+
+            HorizontalDivider(color = TerminalColors.Divider)
+            SectionHeader("AZURO WEB3 ENDPOINTI", "Bookmaker.xyz frontend i Azuro on-chain feed URL")
+            OutlinedTextField(
+                value = azuroFrontendInput,
+                onValueChange = { azuroFrontendInput = it },
+                label = { Text("Azuro Frontend URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = azuroApiInput,
+                onValueChange = { azuroApiInput = it },
+                label = { Text("Azuro API Base URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = { viewModel.updateAzuroConfig(azuroFrontendInput, azuroApiInput) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Spremi Azuro konfiguraciju", fontSize = 12.sp, color = TerminalColors.ChampagneGold)
+            }
         }
     }
 }
@@ -706,6 +740,29 @@ private fun RiskAndTaxSettingsSheet(
     var weeklyStopInput by remember(settings.weeklyStopLossPercent) { mutableStateOf(String.format(Locale.US, "%.1f", settings.weeklyStopLossPercent)) }
     var tiltEnabled by remember(settings.tiltGuardEnabled) { mutableStateOf(settings.tiltGuardEnabled) }
     var polySlippageInput by remember(settings.polymarketSlippagePercent) { mutableStateOf(String.format(Locale.US, "%.1f", settings.polymarketSlippagePercent)) }
+
+    fun saveRiskDraft(
+        devig: DevigMethod = settings.devigMethod,
+        ssMt: Boolean = settings.superSportMtDefault,
+        ssTax: Boolean = settings.superSportTaxDefault,
+        fbMt: Boolean = settings.favbetMtDefault,
+        fbTax: Boolean = settings.favbetTaxDefault
+    ) {
+        viewModel.updateRiskAndMath(
+            devigMethod = devig,
+            kellyMultiplier = kellyInput.replace(",", ".").toDoubleOrNull() ?: settings.kellyMultiplier,
+            maxBetCapPercent = maxCapInput.replace(",", ".").toDoubleOrNull() ?: settings.maxBetCapPercent,
+            maxPortfolioExposurePercent = portfolioCapInput.replace(",", ".").toDoubleOrNull() ?: settings.maxPortfolioExposurePercent,
+            tiltGuardEnabled = tiltEnabled,
+            dailyStopLossPercent = dailyStopInput.replace(",", ".").toDoubleOrNull() ?: settings.dailyStopLossPercent,
+            weeklyStopLossPercent = weeklyStopInput.replace(",", ".").toDoubleOrNull() ?: settings.weeklyStopLossPercent,
+            superSportMt = ssMt,
+            superSportTax = ssTax,
+            favbetMt = fbMt,
+            favbetTax = fbTax,
+            polymarketSlippage = polySlippageInput.replace(",", ".").toDoubleOrNull() ?: settings.polymarketSlippagePercent
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -727,19 +784,7 @@ private fun RiskAndTaxSettingsSheet(
                 DevigMethod.entries.forEach { method ->
                     FilterChip(
                         selected = settings.devigMethod == method,
-                        onClick = {
-                            viewModel.updateRiskAndMath(
-                                devigMethod = method,
-                                kellyMultiplier = settings.kellyMultiplier,
-                                maxBetCapPercent = settings.maxBetCapPercent,
-                                maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
-                                superSportMt = settings.superSportMtDefault,
-                                superSportTax = settings.superSportTaxDefault,
-                                favbetMt = settings.favbetMtDefault,
-                                favbetTax = settings.favbetTaxDefault,
-                                polymarketSlippage = settings.polymarketSlippagePercent
-                            )
-                        },
+                        onClick = { saveRiskDraft(devig = method) },
                         label = { Text(method.label, fontSize = 11.sp) }
                     )
                 }
@@ -814,77 +859,26 @@ private fun RiskAndTaxSettingsSheet(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("SuperSport Default: 5% MT / HR Tax", fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Switch(checked = settings.superSportMtDefault, onCheckedChange = {
-                        viewModel.updateRiskAndMath(
-                            devigMethod = settings.devigMethod, kellyMultiplier = settings.kellyMultiplier,
-                            maxBetCapPercent = settings.maxBetCapPercent, maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
-                            superSportMt = it, superSportTax = settings.superSportTaxDefault,
-                            favbetMt = settings.favbetMtDefault, favbetTax = settings.favbetTaxDefault,
-                            polymarketSlippage = settings.polymarketSlippagePercent
-                        )
-                    })
-                    Switch(checked = settings.superSportTaxDefault, onCheckedChange = {
-                        viewModel.updateRiskAndMath(
-                            devigMethod = settings.devigMethod, kellyMultiplier = settings.kellyMultiplier,
-                            maxBetCapPercent = settings.maxBetCapPercent, maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
-                            superSportMt = settings.superSportMtDefault, superSportTax = it,
-                            favbetMt = settings.favbetMtDefault, favbetTax = settings.favbetTaxDefault,
-                            polymarketSlippage = settings.polymarketSlippagePercent
-                        )
-                    })
+                    Switch(checked = settings.superSportMtDefault, onCheckedChange = { saveRiskDraft(ssMt = it) })
+                    Switch(checked = settings.superSportTaxDefault, onCheckedChange = { saveRiskDraft(ssTax = it) })
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Favbet Default: 5% MT / HR Tax", fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Switch(checked = settings.favbetMtDefault, onCheckedChange = {
-                        viewModel.updateRiskAndMath(
-                            devigMethod = settings.devigMethod, kellyMultiplier = settings.kellyMultiplier,
-                            maxBetCapPercent = settings.maxBetCapPercent, maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
-                            superSportMt = settings.superSportMtDefault, superSportTax = settings.superSportTaxDefault,
-                            favbetMt = it, favbetTax = settings.favbetTaxDefault,
-                            polymarketSlippage = settings.polymarketSlippagePercent
-                        )
-                    })
-                    Switch(checked = settings.favbetTaxDefault, onCheckedChange = {
-                        viewModel.updateRiskAndMath(
-                            devigMethod = settings.devigMethod, kellyMultiplier = settings.kellyMultiplier,
-                            maxBetCapPercent = settings.maxBetCapPercent, maxPortfolioExposurePercent = settings.maxPortfolioExposurePercent,
-                            superSportMt = settings.superSportMtDefault, superSportTax = settings.superSportTaxDefault,
-                            favbetMt = settings.favbetMtDefault, favbetTax = it,
-                            polymarketSlippage = settings.polymarketSlippagePercent
-                        )
-                    })
+                    Switch(checked = settings.favbetMtDefault, onCheckedChange = { saveRiskDraft(fbMt = it) })
+                    Switch(checked = settings.favbetTaxDefault, onCheckedChange = { saveRiskDraft(fbTax = it) })
                 }
             }
 
             Button(
                 onClick = {
-                    val km = kellyInput.replace(",", ".").toDoubleOrNull() ?: settings.kellyMultiplier
-                    val cap = maxCapInput.replace(",", ".").toDoubleOrNull() ?: settings.maxBetCapPercent
-                    val pCap = portfolioCapInput.replace(",", ".").toDoubleOrNull() ?: settings.maxPortfolioExposurePercent
-                    val dStop = dailyStopInput.replace(",", ".").toDoubleOrNull() ?: settings.dailyStopLossPercent
-                    val wStop = weeklyStopInput.replace(",", ".").toDoubleOrNull() ?: settings.weeklyStopLossPercent
-                    val slip = polySlippageInput.replace(",", ".").toDoubleOrNull() ?: settings.polymarketSlippagePercent
-                    viewModel.updateRiskAndMath(
-                        devigMethod = settings.devigMethod,
-                        kellyMultiplier = km,
-                        maxBetCapPercent = cap,
-                        maxPortfolioExposurePercent = pCap,
-                        tiltGuardEnabled = tiltEnabled,
-                        dailyStopLossPercent = dStop,
-                        weeklyStopLossPercent = wStop,
-                        superSportMt = settings.superSportMtDefault,
-                        superSportTax = settings.superSportTaxDefault,
-                        favbetMt = settings.favbetMtDefault,
-                        favbetTax = settings.favbetTaxDefault,
-                        polymarketSlippage = slip
-                    )
+                    saveRiskDraft()
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = TerminalColors.EvGreen)
-            ) { Text("Save Risk & Math Parameters", fontWeight = FontWeight.Bold) }
+            ) { Text("Spremi Risk & Math postavke", fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -934,6 +928,16 @@ private fun BackgroundAlertsSheet(
                         selected = settings.backgroundScanIntervalMinutes == mins,
                         onClick = { viewModel.updateBackgroundScanner(settings.backgroundScanEnabled, mins, settings.backgroundScanSport, settings.backgroundScanMinEvPercent) },
                         label = { Text("${mins}m", fontSize = 11.sp) }
+                    )
+                }
+            }
+            Text("Minimalni +EV % prag za notifikaciju:", fontSize = 11.sp, color = TerminalColors.TextSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1.5, 2.0, 3.0, 5.0).forEach { minEv ->
+                    FilterChip(
+                        selected = kotlin.math.abs(settings.backgroundScanMinEvPercent - minEv) < 0.05,
+                        onClick = { viewModel.updateBackgroundScanner(settings.backgroundScanEnabled, settings.backgroundScanIntervalMinutes, settings.backgroundScanSport, minEv) },
+                        label = { Text("+${String.format(Locale.US, "%.1f", minEv)}%", fontSize = 11.sp) }
                     )
                 }
             }

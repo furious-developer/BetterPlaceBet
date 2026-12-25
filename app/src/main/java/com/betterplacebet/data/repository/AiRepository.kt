@@ -35,38 +35,42 @@ class AiRepository(
         userMessage: String,
         matchContextBlock: String?
     ): Result<AiResponse> {
-        val now = System.currentTimeMillis()
-        database.chatDao().insert(
+        val existingHistory = database.chatDao().getSessionMessagesSync(sessionKey)
+            .takeLast(13)
+            .map { AiPromptMessage(role = it.role, content = it.content) }
+        val historyWithPrompt = existingHistory + AiPromptMessage(role = "user", content = userMessage)
+
+        val userMsgId = database.chatDao().insert(
             ChatMessageEntity(
                 sessionKey = sessionKey,
                 role = "user",
                 content = userMessage,
-                timestampMs = now
+                timestampMs = System.currentTimeMillis()
             )
         )
-
-        val history = database.chatDao().getAllMessagesSync()
-            .filter { it.sessionKey == sessionKey }
-            .takeLast(14)
-            .map { AiPromptMessage(role = it.role, content = it.content) }
 
         val response = aiRouter.chatQuantitative(
             matchContextBlock = matchContextBlock,
-            history = history
+            history = historyWithPrompt
         )
 
-        response.onSuccess { aiResp ->
-            database.chatDao().insert(
-                ChatMessageEntity(
-                    sessionKey = sessionKey,
-                    role = "assistant",
-                    content = aiResp.text,
-                    providerLabel = aiResp.providerLabel,
-                    webSearchUsed = aiResp.webSearchUsed,
-                    timestampMs = System.currentTimeMillis()
+        response
+            .onSuccess { aiResp ->
+                database.chatDao().insert(
+                    ChatMessageEntity(
+                        sessionKey = sessionKey,
+                        role = "assistant",
+                        content = aiResp.text,
+                        providerLabel = aiResp.providerLabel,
+                        webSearchUsed = aiResp.webSearchUsed,
+                        timestampMs = System.currentTimeMillis()
+                    )
                 )
-            )
-        }
+            }
+            .onFailure {
+                // Roll back the persisted user turn on failure so retrying does not duplicate messages
+                database.chatDao().deleteById(userMsgId)
+            }
         return response
     }
 

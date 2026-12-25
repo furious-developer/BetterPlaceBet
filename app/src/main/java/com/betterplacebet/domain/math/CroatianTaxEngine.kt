@@ -52,7 +52,7 @@ object CroatianTaxEngine {
         val safeOdds = max(rawOdds, 1.0)
 
         if (!venue.isCroatianDomestic) {
-            val slippage = if (venue == BookmakerVenue.POLYMARKET) max(polymarketSlippagePercent, 0.0) else 0.0
+            val slippage = max(polymarketSlippagePercent, 0.0)
             val effectiveOdds = if (slippage > 0.0) {
                 max(1.0, safeOdds / (1.0 + slippage / 100.0))
             } else {
@@ -153,7 +153,7 @@ object CroatianTaxEngine {
         val refStake = if (referenceStakeEur > 0.0) referenceStakeEur else 100.0
 
         if (!venue.isCroatianDomestic) {
-            return if (venue == BookmakerVenue.POLYMARKET && polymarketSlippagePercent > 0.0) {
+            return if (polymarketSlippagePercent > 0.0) {
                 targetNetEffectiveOdds * (1.0 + polymarketSlippagePercent / 100.0)
             } else {
                 targetNetEffectiveOdds

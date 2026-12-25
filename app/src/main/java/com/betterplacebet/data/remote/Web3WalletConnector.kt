@@ -34,6 +34,7 @@ data class WalletConnectionState(
  */
 class Web3WalletConnector(
     private val walletRepository: WalletRepository,
+    private val prefs: SecurePreferencesManager,
     private val json: Json
 ) {
     private var pendingPhantomKeyPair: PhantomCryptoBox.KeyPair? = null
@@ -62,6 +63,8 @@ class Web3WalletConnector(
         val kp = PhantomCryptoBox.generateEphemeralKeyPair()
         pendingPhantomKeyPair = kp
         val pubBase58 = PhantomCryptoBox.base58Encode(kp.publicKey)
+        val secBase58 = PhantomCryptoBox.base58Encode(kp.secretKey)
+        prefs.savePendingPhantomTransportKeys(pubBase58, secBase58)
         val encApp = URLEncoder.encode(APP_URL, "UTF-8")
         val encRedirect = URLEncoder.encode(PHANTOM_REDIRECT_URI, "UTF-8")
         return "https://phantom.com/ul/v1/connect" +
@@ -93,7 +96,14 @@ class Web3WalletConnector(
         val phantomPubB58 = uri.getQueryParameter("phantom_encryption_public_key")
         val nonceB58 = uri.getQueryParameter("nonce")
         val dataB58 = uri.getQueryParameter("data")
-        val kp = pendingPhantomKeyPair
+        val kp = pendingPhantomKeyPair ?: prefs.loadPendingPhantomTransportKeys()?.let { (pub, sec) ->
+            runCatching {
+                PhantomCryptoBox.KeyPair(
+                    publicKey = PhantomCryptoBox.base58Decode(pub),
+                    secretKey = PhantomCryptoBox.base58Decode(sec)
+                )
+            }.getOrNull()
+        }
 
         if (phantomPubB58.isNullOrBlank() || nonceB58.isNullOrBlank() || dataB58.isNullOrBlank() || kp == null) {
             val msg = "Nepotpun Phantom odgovor — pokušaj ponovo spojiti Phantom."
@@ -120,6 +130,7 @@ class Web3WalletConnector(
             phantomSharedSecret = sharedSecret
             phantomSessionToken = session
             pendingPhantomKeyPair = null
+            prefs.clearPendingPhantomTransportKeys()
 
             val existingPoly = walletRepository.walletBalances.value.polygonAddress
             walletRepository.updatePublicAddresses(existingPoly, publicKey).getOrThrow()
@@ -211,6 +222,8 @@ class Web3WalletConnector(
         walletRepository.updatePublicAddresses(existingPoly, "")
         phantomSharedSecret = null
         phantomSessionToken = null
+        pendingPhantomKeyPair = null
+        prefs.clearPendingPhantomTransportKeys()
         _state.value = _state.value.copy(
             phantomConnected = false,
             phantomAddress = "",
@@ -228,10 +241,6 @@ class Web3WalletConnector(
             phantomConnected = wb.solanaAddress.isNotBlank(),
             phantomAddress = wb.solanaAddress
         )
-    }
-
-    fun dismissBanner() {
-        _state.value = _state.value.copy(lastEventMessage = null, lastErrorMessage = null)
     }
 
     fun shortAddr(addr: String): String =

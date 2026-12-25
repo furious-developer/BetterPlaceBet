@@ -411,13 +411,16 @@ class AzuroService(
                 }
                 val createdSec = o["createdAt"]?.jsonPrimitive?.longOrNull ?: (System.currentTimeMillis() / 1000L)
                 val firstSel = o["selections"]?.jsonArray?.firstOrNull()?.jsonObject
-                val matchTitle = firstSel?.get("game")?.jsonObject?.get("title")?.jsonPrimitive?.contentOrNull
+                val gameObj = firstSel?.get("game")?.jsonObject
+                val matchTitle = gameObj?.get("title")?.jsonPrimitive?.contentOrNull
                     ?: "Azuro On-Chain Bet #${orderId.takeLast(6)}"
+                val sportSlug = gameObj?.get("sport")?.jsonObject?.get("slug")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val detectedSport = mapAzuroSlugToSport(sportSlug) ?: SportType.FOOTBALL
                 val outcomeLabel = firstSel?.get("outcomeName")?.jsonPrimitive?.contentOrNull ?: "Azuro Pick"
 
                 BetRecord(
                     matchName = matchTitle,
-                    sport = SportType.FOOTBALL,
+                    sport = detectedSport,
                     market = "Azuro Polygon USDT",
                     selection = outcomeLabel,
                     bookmaker = BookmakerVenue.AZURO,
@@ -440,7 +443,7 @@ class AzuroService(
             .url(url)
             .get()
             .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0 BetterPlaceBet/3.2")
+            .header("User-Agent", "Mozilla/5.0 BetterPlaceBet/4.1")
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             return resp.code to resp.body?.string().orEmpty()
@@ -452,7 +455,7 @@ class AzuroService(
             .url(url)
             .post(jsonBody.toRequestBody(JSON_MEDIA))
             .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0 BetterPlaceBet/3.2")
+            .header("User-Agent", "Mozilla/5.0 BetterPlaceBet/4.1")
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             return resp.code to resp.body?.string().orEmpty()

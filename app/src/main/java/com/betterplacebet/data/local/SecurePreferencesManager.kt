@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class SecurePreferencesManager(context: Context) {
 
+    private var _isEncryptedStorageActive = true
+    val isEncryptedStorageActive: Boolean get() = _isEncryptedStorageActive
+
     private val prefs: SharedPreferences = try {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -36,7 +39,23 @@ class SecurePreferencesManager(context: Context) {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
     } catch (_: Exception) {
+        _isEncryptedStorageActive = false
         context.getSharedPreferences(PREFS_FILE_NAME + "_fallback", Context.MODE_PRIVATE)
+    }
+
+    private fun getDoublePref(key: String, defaultValue: Double): Double {
+        val strVal = runCatching { prefs.getString("${key}_dbl", null) }.getOrNull()
+        strVal?.toDoubleOrNull()?.let { return it }
+        return if (prefs.contains(key)) {
+            runCatching { prefs.getFloat(key, defaultValue.toFloat()).toDouble() }.getOrDefault(defaultValue)
+        } else {
+            defaultValue
+        }
+    }
+
+    private fun SharedPreferences.Editor.putDoublePref(key: String, value: Double) {
+        putString("${key}_dbl", value.toString())
+        putFloat(key, value.toFloat())
     }
 
     private val _settings = MutableStateFlow(loadSettings())
@@ -61,11 +80,17 @@ class SecurePreferencesManager(context: Context) {
         val leaguesMap = SportType.entries.associateWith { sport ->
             prefs.getString("league_key_${sport.name}", sport.oddsApiKey) ?: sport.oddsApiKey
         }
+        val alreadySeeded = prefs.getBoolean(KEY_ODDS_API_KEY_SEEDED, false)
         val storedOddsKey = (prefs.getString(KEY_ODDS_API_KEY, "") ?: "").ifBlank {
-            BuildConfig.DEFAULT_ODDS_API_KEY.also { seed ->
-                if (seed.isNotBlank()) {
-                    prefs.edit().putString(KEY_ODDS_API_KEY, seed).apply()
+            if (!alreadySeeded && BuildConfig.DEFAULT_ODDS_API_KEY.isNotBlank()) {
+                BuildConfig.DEFAULT_ODDS_API_KEY.also { seed ->
+                    prefs.edit()
+                        .putString(KEY_ODDS_API_KEY, seed)
+                        .putBoolean(KEY_ODDS_API_KEY_SEEDED, true)
+                        .apply()
                 }
+            } else {
+                ""
             }
         }
         val storedVenuesRaw = prefs.getString(KEY_ENABLED_VENUES, null)
@@ -87,17 +112,17 @@ class SecurePreferencesManager(context: Context) {
             devigMethod = runCatching {
                 DevigMethod.valueOf(prefs.getString(KEY_DEVIG_METHOD, DevigMethod.SHIN.name) ?: DevigMethod.SHIN.name)
             }.getOrDefault(DevigMethod.SHIN),
-            kellyMultiplier = prefs.getFloat(KEY_KELLY_MULT, 0.25f).toDouble(),
-            maxBetCapPercent = prefs.getFloat(KEY_MAX_BET_CAP, 3.0f).toDouble(),
-            maxPortfolioExposurePercent = prefs.getFloat(KEY_MAX_PORTFOLIO_EXP, 15.0f).toDouble(),
+            kellyMultiplier = getDoublePref(KEY_KELLY_MULT, 0.25),
+            maxBetCapPercent = getDoublePref(KEY_MAX_BET_CAP, 3.0),
+            maxPortfolioExposurePercent = getDoublePref(KEY_MAX_PORTFOLIO_EXP, 15.0),
             tiltGuardEnabled = prefs.getBoolean(KEY_TILT_ENABLED, true),
-            dailyStopLossPercent = prefs.getFloat(KEY_DAILY_STOP_LOSS, 5.0f).toDouble(),
-            weeklyStopLossPercent = prefs.getFloat(KEY_WEEKLY_STOP_LOSS, 12.0f).toDouble(),
+            dailyStopLossPercent = getDoublePref(KEY_DAILY_STOP_LOSS, 5.0),
+            weeklyStopLossPercent = getDoublePref(KEY_WEEKLY_STOP_LOSS, 12.0),
             superSportMtDefault = prefs.getBoolean(KEY_SS_MT, true),
             superSportTaxDefault = prefs.getBoolean(KEY_SS_TAX, true),
             favbetMtDefault = prefs.getBoolean(KEY_FB_MT, true),
             favbetTaxDefault = prefs.getBoolean(KEY_FB_TAX, true),
-            polymarketSlippagePercent = prefs.getFloat(KEY_POLY_SLIPPAGE, 0.5f).toDouble(),
+            polymarketSlippagePercent = getDoublePref(KEY_POLY_SLIPPAGE, 0.5),
             biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
             azuroFrontendUrl = prefs.getString(KEY_AZURO_FRONTEND, "https://bookmaker.xyz") ?: "https://bookmaker.xyz",
             azuroApiBaseUrl = prefs.getString(KEY_AZURO_API, "https://api.onchainfeed.org/api/v1/public") ?: "https://api.onchainfeed.org/api/v1/public",
@@ -115,7 +140,7 @@ class SecurePreferencesManager(context: Context) {
             backgroundScanSport = runCatching {
                 SportType.valueOf(prefs.getString(KEY_BG_SCAN_SPORT, SportType.FOOTBALL.name) ?: SportType.FOOTBALL.name)
             }.getOrDefault(SportType.FOOTBALL),
-            backgroundScanMinEvPercent = prefs.getFloat(KEY_BG_SCAN_MIN_EV, 3.0f).toDouble(),
+            backgroundScanMinEvPercent = getDoublePref(KEY_BG_SCAN_MIN_EV, 3.0),
             enabledVenues = parsedVenues,
             includeEuOddsApiSoftBooks = prefs.getBoolean(KEY_INCLUDE_EU_SOFT_BOOKS, false),
             providers = providerMap
@@ -123,18 +148,18 @@ class SecurePreferencesManager(context: Context) {
     }
 
     private fun loadWalletBalances(): WalletBalances = WalletBalances(
-        fiatBankrollEur = prefs.getFloat(KEY_FIAT_BANKROLL, 1000f).toDouble(),
+        fiatBankrollEur = getDoublePref(KEY_FIAT_BANKROLL, 1000.0),
         polygonAddress = prefs.getString(KEY_POLYGON_ADDR, "") ?: "",
         solanaAddress = prefs.getString(KEY_SOLANA_ADDR, "") ?: "",
-        polygonUsdc = prefs.getFloat(KEY_POLY_USDC, 0f).toDouble(),
-        polygonUsdt = prefs.getFloat(KEY_POLY_USDT, 0f).toDouble(),
-        polygonPol = prefs.getFloat(KEY_POLY_POL, 0f).toDouble(),
-        solanaSol = prefs.getFloat(KEY_SOL_SOL, 0f).toDouble(),
-        solanaUsdc = prefs.getFloat(KEY_SOL_USDC, 0f).toDouble(),
-        usdToEurRate = prefs.getFloat(KEY_USD_EUR_RATE, 0.93f).toDouble(),
-        usdtToEurRate = prefs.getFloat(KEY_USDT_EUR_RATE, 0.93f).toDouble(),
-        solToEurRate = prefs.getFloat(KEY_SOL_EUR_RATE, 57.0f).toDouble(),
-        polToEurRate = prefs.getFloat(KEY_POL_EUR_RATE, 0.06f).toDouble(),
+        polygonUsdc = getDoublePref(KEY_POLY_USDC, 0.0),
+        polygonUsdt = getDoublePref(KEY_POLY_USDT, 0.0),
+        polygonPol = getDoublePref(KEY_POLY_POL, 0.0),
+        solanaSol = getDoublePref(KEY_SOL_SOL, 0.0),
+        solanaUsdc = getDoublePref(KEY_SOL_USDC, 0.0),
+        usdToEurRate = getDoublePref(KEY_USD_EUR_RATE, 0.93),
+        usdtToEurRate = getDoublePref(KEY_USDT_EUR_RATE, 0.93),
+        solToEurRate = getDoublePref(KEY_SOL_EUR_RATE, 57.0),
+        polToEurRate = getDoublePref(KEY_POL_EUR_RATE, 0.06),
         lastSyncedEpochMs = prefs.getLong(KEY_WALLET_SYNCED, -1L).takeIf { it > 0L }
     )
 
@@ -149,18 +174,19 @@ class SecurePreferencesManager(context: Context) {
         val updated = transform(_settings.value)
         prefs.edit().apply {
             putString(KEY_ODDS_API_KEY, updated.oddsApiKey.trim())
+            putBoolean(KEY_ODDS_API_KEY_SEEDED, true)
             putString(KEY_DEVIG_METHOD, updated.devigMethod.name)
-            putFloat(KEY_KELLY_MULT, updated.kellyMultiplier.toFloat())
-            putFloat(KEY_MAX_BET_CAP, updated.maxBetCapPercent.toFloat())
-            putFloat(KEY_MAX_PORTFOLIO_EXP, updated.maxPortfolioExposurePercent.toFloat())
+            putDoublePref(KEY_KELLY_MULT, updated.kellyMultiplier)
+            putDoublePref(KEY_MAX_BET_CAP, updated.maxBetCapPercent)
+            putDoublePref(KEY_MAX_PORTFOLIO_EXP, updated.maxPortfolioExposurePercent)
             putBoolean(KEY_TILT_ENABLED, updated.tiltGuardEnabled)
-            putFloat(KEY_DAILY_STOP_LOSS, updated.dailyStopLossPercent.toFloat())
-            putFloat(KEY_WEEKLY_STOP_LOSS, updated.weeklyStopLossPercent.toFloat())
+            putDoublePref(KEY_DAILY_STOP_LOSS, updated.dailyStopLossPercent)
+            putDoublePref(KEY_WEEKLY_STOP_LOSS, updated.weeklyStopLossPercent)
             putBoolean(KEY_SS_MT, updated.superSportMtDefault)
             putBoolean(KEY_SS_TAX, updated.superSportTaxDefault)
             putBoolean(KEY_FB_MT, updated.favbetMtDefault)
             putBoolean(KEY_FB_TAX, updated.favbetTaxDefault)
-            putFloat(KEY_POLY_SLIPPAGE, updated.polymarketSlippagePercent.toFloat())
+            putDoublePref(KEY_POLY_SLIPPAGE, updated.polymarketSlippagePercent)
             putBoolean(KEY_BIOMETRIC_LOCK, updated.biometricLockEnabled)
             putString(KEY_AZURO_FRONTEND, updated.azuroFrontendUrl.trim())
             putString(KEY_AZURO_API, updated.azuroApiBaseUrl.trim())
@@ -171,7 +197,7 @@ class SecurePreferencesManager(context: Context) {
             putBoolean(KEY_BG_SCAN_ENABLED, updated.backgroundScanEnabled)
             putInt(KEY_BG_SCAN_INTERVAL, updated.backgroundScanIntervalMinutes)
             putString(KEY_BG_SCAN_SPORT, updated.backgroundScanSport.name)
-            putFloat(KEY_BG_SCAN_MIN_EV, updated.backgroundScanMinEvPercent.toFloat())
+            putDoublePref(KEY_BG_SCAN_MIN_EV, updated.backgroundScanMinEvPercent)
             putString(KEY_ENABLED_VENUES, updated.enabledVenues.joinToString(",") { it.name })
             putBoolean(KEY_INCLUDE_EU_SOFT_BOOKS, updated.includeEuOddsApiSoftBooks)
             updated.selectedLeagueKeys.forEach { (sport, leagueKey) ->
@@ -190,21 +216,42 @@ class SecurePreferencesManager(context: Context) {
     fun updateWalletBalances(transform: (WalletBalances) -> WalletBalances) {
         val updated = transform(_walletBalances.value)
         prefs.edit().apply {
-            putFloat(KEY_FIAT_BANKROLL, updated.fiatBankrollEur.toFloat())
+            putDoublePref(KEY_FIAT_BANKROLL, updated.fiatBankrollEur)
             putString(KEY_POLYGON_ADDR, updated.polygonAddress.trim())
             putString(KEY_SOLANA_ADDR, updated.solanaAddress.trim())
-            putFloat(KEY_POLY_USDC, updated.polygonUsdc.toFloat())
-            putFloat(KEY_POLY_USDT, updated.polygonUsdt.toFloat())
-            putFloat(KEY_POLY_POL, updated.polygonPol.toFloat())
-            putFloat(KEY_SOL_SOL, updated.solanaSol.toFloat())
-            putFloat(KEY_SOL_USDC, updated.solanaUsdc.toFloat())
-            putFloat(KEY_USD_EUR_RATE, updated.usdToEurRate.toFloat())
-            putFloat(KEY_USDT_EUR_RATE, updated.usdtToEurRate.toFloat())
-            putFloat(KEY_SOL_EUR_RATE, updated.solToEurRate.toFloat())
-            putFloat(KEY_POL_EUR_RATE, updated.polToEurRate.toFloat())
+            putDoublePref(KEY_POLY_USDC, updated.polygonUsdc)
+            putDoublePref(KEY_POLY_USDT, updated.polygonUsdt)
+            putDoublePref(KEY_POLY_POL, updated.polygonPol)
+            putDoublePref(KEY_SOL_SOL, updated.solanaSol)
+            putDoublePref(KEY_SOL_USDC, updated.solanaUsdc)
+            putDoublePref(KEY_USD_EUR_RATE, updated.usdToEurRate)
+            putDoublePref(KEY_USDT_EUR_RATE, updated.usdtToEurRate)
+            putDoublePref(KEY_SOL_EUR_RATE, updated.solToEurRate)
+            putDoublePref(KEY_POL_EUR_RATE, updated.polToEurRate)
             putLong(KEY_WALLET_SYNCED, updated.lastSyncedEpochMs ?: -1L)
         }.apply()
         _walletBalances.value = updated
+    }
+
+    /** Persists ephemeral X25519 transport keypair during Phantom mobile deep-link handoff. */
+    fun savePendingPhantomTransportKeys(pubBase58: String, secBase58: String) {
+        prefs.edit()
+            .putString(KEY_PHANTOM_TMP_PUB, pubBase58)
+            .putString(KEY_PHANTOM_TMP_SEC, secBase58)
+            .apply()
+    }
+
+    fun loadPendingPhantomTransportKeys(): Pair<String, String>? {
+        val pub = prefs.getString(KEY_PHANTOM_TMP_PUB, null)
+        val sec = prefs.getString(KEY_PHANTOM_TMP_SEC, null)
+        return if (!pub.isNullOrBlank() && !sec.isNullOrBlank()) pub to sec else null
+    }
+
+    fun clearPendingPhantomTransportKeys() {
+        prefs.edit()
+            .remove(KEY_PHANTOM_TMP_PUB)
+            .remove(KEY_PHANTOM_TMP_SEC)
+            .apply()
     }
 
     fun updateQuota(remaining: Int?, used: Int?) {
@@ -224,6 +271,9 @@ class SecurePreferencesManager(context: Context) {
     companion object {
         private const val PREFS_FILE_NAME = "betterplacebet_secure_prefs"
         private const val KEY_ODDS_API_KEY = "odds_api_key"
+        private const val KEY_ODDS_API_KEY_SEEDED = "odds_api_key_seeded"
+        private const val KEY_PHANTOM_TMP_PUB = "phantom_ephemeral_pub"
+        private const val KEY_PHANTOM_TMP_SEC = "phantom_ephemeral_sec"
         private const val KEY_DEVIG_METHOD = "devig_method"
         private const val KEY_KELLY_MULT = "kelly_mult"
         private const val KEY_MAX_BET_CAP = "max_bet_cap"

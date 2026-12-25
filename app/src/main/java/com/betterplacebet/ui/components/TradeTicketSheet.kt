@@ -529,12 +529,16 @@ fun TradeTicketBottomSheet(
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }.onFailure {
-                                Toast.makeText(context, "Unable to launch MetaMask.", Toast.LENGTH_SHORT).show()
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(settings.azuroFrontendUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.onFailure {
+                                    Toast.makeText(context, "Nije moguće otvoriti MetaMask ili preglednik.", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Azuro in MetaMask", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.MarginalAmber)
+                        Text("Azuro u MetaMasku", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.MarginalAmber)
                     }
                     OutlinedButton(
                         onClick = {
@@ -542,12 +546,16 @@ fun TradeTicketBottomSheet(
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }.onFailure {
-                                Toast.makeText(context, "Unable to launch Phantom.", Toast.LENGTH_SHORT).show()
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(settings.azuroFrontendUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.onFailure {
+                                    Toast.makeText(context, "Nije moguće otvoriti Phantom ili preglednik.", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Azuro in Phantom", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SteamPurple)
+                        Text("Azuro u Phantomu", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TerminalColors.SteamPurple)
                     }
                 }
             }
@@ -559,10 +567,10 @@ fun TradeTicketBottomSheet(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLogBet(
-                            matchName.ifBlank { "Manual Slip" },
+                            matchName.ifBlank { "Ručni listić" },
                             prefill.sport,
-                            market.ifBlank { "Main Line" },
-                            selection.ifBlank { "Selection" },
+                            market.ifBlank { "Glavno tržište" },
+                            selection.ifBlank { "Odabir" },
                             selectedVenue,
                             stakeToLog,
                             evaluation.offeredRawOdds,
@@ -582,8 +590,8 @@ fun TradeTicketBottomSheet(
                 ) {
                     Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    val splitTxt = if (splitCount > 1) " ($splitCount Split Tickets)" else ""
-                    Text("LOG ${formatEur(stakeToLog)}$splitTxt TO TRACKER", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    val splitTxt = if (splitCount > 1) " ($splitCount split listića)" else ""
+                    Text("SPREMI ${formatEur(stakeToLog)}$splitTxt U OKLADE", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                 }
             }
         }

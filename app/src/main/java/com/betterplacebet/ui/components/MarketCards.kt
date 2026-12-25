@@ -41,7 +41,9 @@ import androidx.compose.ui.unit.sp
 import com.betterplacebet.domain.model.AppSettings
 import com.betterplacebet.domain.model.AzuroMarketCard
 import com.betterplacebet.domain.model.AzuroOutcome
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.MatchOddsCard
+import com.betterplacebet.domain.model.OutcomeOdds
 import com.betterplacebet.domain.model.PolymarketEventCard
 import com.betterplacebet.domain.model.TopRecommendedPick
 import com.betterplacebet.ui.theme.TerminalColors
@@ -55,6 +57,7 @@ import java.util.Locale
 @Composable
 fun LuxurySignalCard(
     pick: TopRecommendedPick,
+    isAzuroPick: Boolean = true,
     isInAzuroSlip: Boolean,
     onOpenDetails: () -> Unit,
     onToggleAzuroSlip: () -> Unit
@@ -181,17 +184,21 @@ fun LuxurySignalCard(
                 )
             }
             Button(
-                onClick = onToggleAzuroSlip,
+                onClick = if (isAzuroPick) onToggleAzuroSlip else onOpenDetails,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isInAzuroSlip) TerminalColors.ChampagneGold else TerminalColors.EvGreen,
+                    containerColor = if (isAzuroPick && isInAzuroSlip) TerminalColors.ChampagneGold else TerminalColors.EvGreen,
                     contentColor = Color(0xFF04170E)
                 )
             ) {
-                Icon(if (isInAzuroSlip) Icons.Default.Check else Icons.Default.Add, null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (isInAzuroSlip) "Na listiću" else "Listić", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (isAzuroPick) {
+                    Icon(if (isInAzuroSlip) Icons.Default.Check else Icons.Default.Add, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isInAzuroSlip) "Na listiću" else "Azuro listić", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Otvori listić", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -262,18 +269,16 @@ fun MinimalMatchCard(
     val isLive = liveInfo?.isLive == true
     val primaryMarket = card.markets.firstOrNull { it.marketKey == "h2h" } ?: card.markets.firstOrNull()
 
-    // Compute single cleanest edge badge if any
+    // Compute single cleanest edge badge strictly respecting user's enabled venues & Polymarket slippage
     val bestEdgeBadge = remember(card, settings) {
-        val arb = card.polymarketArbPercent?.takeIf { it > 0.3 }
+        val arb = card.polymarketArbPercent?.takeIf {
+            it > 0.3 && (BookmakerVenue.AZURO in settings.enabledVenues || BookmakerVenue.POLYMARKET in settings.enabledVenues)
+        }
         if (arb != null) {
             "ARB +${String.format(Locale.US, "%.1f", arb)}%" to TerminalColors.ChampagneGold
         } else {
             val maxEv = card.markets.flatMap { it.outcomes }.mapNotNull { out ->
-                val quote = listOfNotNull(
-                    out.azuroDecimalOdds,
-                    out.polymarketDecimalOdds,
-                    out.bestSoftOdds.takeIf { settings.includeEuOddsApiSoftBooks }
-                ).maxOrNull() ?: return@mapNotNull null
+                val quote = bestEnabledQuoteForOutcome(out, settings) ?: return@mapNotNull null
                 (out.fairProbability * quote - 1.0) * 100.0
             }.maxOrNull()
             when {
@@ -359,10 +364,10 @@ fun MinimalMatchCard(
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 primaryMarket.outcomes.take(3).forEach { out ->
-                    val bestCrypto = listOfNotNull(out.azuroDecimalOdds, out.polymarketDecimalOdds).maxOrNull()
-                    val evPct = bestCrypto?.let { (out.fairProbability * it - 1.0) * 100.0 }
+                    val bestQuote = bestEnabledQuoteForOutcome(out, settings)
+                    val evPct = bestQuote?.let { (out.fairProbability * it - 1.0) * 100.0 }
                     val hasRealEv = (evPct ?: 0.0) >= 1.5
-                    val displayOdd = bestCrypto ?: out.fairDecimalOdds
+                    val displayOdd = bestQuote ?: out.fairDecimalOdds
 
                     Column(
                         modifier = Modifier
@@ -379,7 +384,7 @@ fun MinimalMatchCard(
                                     primaryMarket.marketLabel,
                                     out.name,
                                     out.fairDecimalOdds,
-                                    bestCrypto ?: out.bestSoftOdds,
+                                    bestQuote ?: out.bestSoftOdds,
                                     out.consensusConfidence
                                 )
                             }
@@ -407,26 +412,24 @@ fun MinimalMatchCard(
     }
 }
 
-@Composable
-fun GhostActionItem(
-    label: String,
-    color: Color,
-    icon: ImageVector? = null,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (icon != null) {
-            Icon(icon, null, modifier = Modifier.size(14.dp), tint = color)
-        }
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+internal fun bestEnabledQuoteForOutcome(out: OutcomeOdds, settings: AppSettings): Double? {
+    val enabled = settings.enabledVenues
+    val candidates = mutableListOf<Double>()
+    if (BookmakerVenue.AZURO in enabled && out.azuroDecimalOdds != null) {
+        candidates.add(out.azuroDecimalOdds)
     }
+    if (BookmakerVenue.POLYMARKET in enabled && out.polymarketDecimalOdds != null) {
+        val slip = settings.polymarketSlippagePercent.coerceAtLeast(0.0)
+        candidates.add(out.polymarketDecimalOdds / (1.0 + slip / 100.0))
+    }
+    if (out.bestSoftOdds != null) {
+        val isCloudbet = out.bestSoftBookmakerKey.equals("cloudbet", true) ||
+            out.bestSoftBookmaker.orEmpty().contains("cloudbet", true)
+        if ((isCloudbet && BookmakerVenue.CLOUDBET in enabled) || settings.includeEuOddsApiSoftBooks) {
+            candidates.add(out.bestSoftOdds)
+        }
+    }
+    return candidates.maxOrNull()
 }
 
 @Composable
@@ -546,9 +549,7 @@ fun EmptyTerminalFeedCard(
     timeHorizonLabel: String,
     hasOddsApiKey: Boolean,
     onRefresh: () -> Unit,
-    onSyncLiveOnly: () -> Unit,
-    onOpenTradeTicket: () -> Unit,
-    onOpenCalculators: () -> Unit
+    onOpenTradeTicket: () -> Unit
 ) {
     TerminalCard {
         Text("$leagueName · $timeHorizonLabel", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TerminalColors.TextPrimary)

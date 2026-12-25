@@ -67,7 +67,7 @@ enum class SportType(
         polymarketKeywords = listOf("nhl", "hockey", "stanley cup", "oilers", "panthers", "bruins", "maple leafs"),
         leagues = listOf(
             LeagueOption("icehockey_nhl", "NHL", "NHL", "hockey/nhl"),
-            LeagueOption("icehockey_sweden_hockey_league", "SHL", "Sweden SHL", "hockey/nhl", isNicheOrSecondary = true)
+            LeagueOption("icehockey_sweden_hockey_league", "SHL", "Sweden SHL", "", isNicheOrSecondary = true)
         )
     ),
     NFL(

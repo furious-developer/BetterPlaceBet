@@ -211,7 +211,7 @@ class EspnLiveService(
             .url(url)
             .get()
             .header("Accept", "application/json")
-            .header("User-Agent", "BetterPlaceBet/2.1 Android")
+            .header("User-Agent", "BetterPlaceBet/4.1 Android")
             .build()
         okHttpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()

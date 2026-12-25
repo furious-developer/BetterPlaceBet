@@ -186,7 +186,7 @@ fun MatchDetailSheet(
                                     Spacer(Modifier.height(10.dp))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         market.outcomes.take(3).forEach { out ->
-                                            val bestQuote = listOfNotNull(out.azuroDecimalOdds, out.polymarketDecimalOdds).maxOrNull()
+                                            val bestQuote = bestEnabledQuoteForOutcome(out, settings)
                                             val ev = bestQuote?.let { (out.fairProbability * it - 1.0) * 100.0 }
                                             val isEv = (ev ?: 0.0) >= 1.5
                                             Column(

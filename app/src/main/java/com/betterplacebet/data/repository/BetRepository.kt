@@ -102,34 +102,86 @@ class BetRepository(
                 val hScore = game.homeScore.toIntOrNull() ?: continue
                 val aScore = game.awayScore.toIntOrNull() ?: continue
                 val totalGoals = hScore + aScore
+                val marketNorm = normalize(bet.market)
                 val sel = normalize(bet.selection)
                 val homeNorm = normalize(game.homeTeam)
                 val awayNorm = normalize(game.awayTeam)
 
+                // Skip markets that cannot be settled reliably from final match score alone
+                val isUnsupportedMarket = marketNorm.contains("player") ||
+                    marketNorm.contains("scorer") ||
+                    marketNorm.contains("shots") ||
+                    marketNorm.contains("rebound") ||
+                    marketNorm.contains("assist") ||
+                    marketNorm.contains("yard") ||
+                    marketNorm.contains("parlay") ||
+                    marketNorm.contains("combo") ||
+                    marketNorm.contains("kombinator") ||
+                    marketNorm.contains("team total")
+                if (isUnsupportedMarket) continue
+
+                val homeMatchesSel = homeNorm.split(" ").filter { it.length >= 4 }.any { sel.contains(it) }
+                val awayMatchesSel = awayNorm.split(" ").filter { it.length >= 4 }.any { sel.contains(it) }
+                val isSpreadMarket = marketNorm.contains("spread") || marketNorm.contains("handicap") || marketNorm.contains("hendikep") || marketNorm.contains("puckline")
+                val isTotalsMarket = marketNorm.contains("total") || marketNorm.contains("o u") || marketNorm.contains("zbroj") || marketNorm.contains("golovi")
+                val isBttsMarket = marketNorm.contains("btts") || marketNorm.contains("both teams") || marketNorm.contains("oba daju") || sel.contains("btts") || sel.contains("oba daju")
+                val isDoubleChance = marketNorm.contains("double") || marketNorm.contains("dupla") || Regex("\\b(1x|x2|12)\\b").containsMatchIn(sel)
+                val handicapMatch = Regex("\\(([+-]?\\d+(?:\\.\\d+)?)\\)").find(bet.selection)
+                    ?: Regex("([+-]\\d+(?:\\.\\d+)?)").find(bet.selection)
+
                 val suggested: Pair<BetStatus, String>? = when {
+                    isBttsMarket -> {
+                        val bothScored = hScore > 0 && aScore > 0
+                        val pickedNo = sel.contains(" no") || sel.endsWith("no") || sel.contains(" ne") || sel.endsWith("ne")
+                        val won = if (pickedNo) !bothScored else bothScored
+                        (if (won) BetStatus.WON else BetStatus.LOST) to "BTTS ($hScore-$aScore)"
+                    }
+                    isDoubleChance -> {
+                        when {
+                            Regex("\\b1x\\b").containsMatchIn(sel) ->
+                                (if (hScore >= aScore) BetStatus.WON else BetStatus.LOST) to "1X ($hScore-$aScore)"
+                            Regex("\\bx2\\b").containsMatchIn(sel) ->
+                                (if (aScore >= hScore) BetStatus.WON else BetStatus.LOST) to "X2 ($hScore-$aScore)"
+                            Regex("\\b12\\b").containsMatchIn(sel) ->
+                                (if (hScore != aScore) BetStatus.WON else BetStatus.LOST) to "12 ($hScore-$aScore)"
+                            else -> null
+                        }
+                    }
+                    (isSpreadMarket || handicapMatch != null) && (homeMatchesSel || awayMatchesSel) -> {
+                        val line = handicapMatch?.groupValues?.get(1)?.toDoubleOrNull()
+                        if (line != null) {
+                            val adjustedDiff = if (homeMatchesSel) (hScore + line) - aScore else (aScore + line) - hScore
+                            val st = when {
+                                adjustedDiff > 1e-6 -> BetStatus.WON
+                                adjustedDiff < -1e-6 -> BetStatus.LOST
+                                else -> BetStatus.VOID
+                            }
+                            st to "Spread $line ($hScore-$aScore)"
+                        } else null
+                    }
+                    (isTotalsMarket || (!homeMatchesSel && !awayMatchesSel)) && (sel.contains("over") || sel.contains("under")) -> {
+                        val line = Regex("(\\d+(?:\\.\\d+)?)").find(bet.selection)?.groupValues?.get(1)?.toDoubleOrNull()
+                        if (line != null && !homeMatchesSel && !awayMatchesSel) {
+                            val isOver = sel.contains("over")
+                            val st = when {
+                                totalGoals.toDouble() == line -> BetStatus.VOID
+                                isOver && totalGoals > line -> BetStatus.WON
+                                !isOver && totalGoals < line -> BetStatus.WON
+                                else -> BetStatus.LOST
+                            }
+                            st to "Total $totalGoals vs ${if (isOver) "Over" else "Under"} $line"
+                        } else null
+                    }
+                    isSpreadMarket || isTotalsMarket -> null
                     sel.contains("draw") || sel == "x" -> {
                         val won = hScore == aScore
                         (if (won) BetStatus.WON else BetStatus.LOST) to "Draw check ($hScore-$aScore)"
                     }
-                    sel.contains("over") -> {
-                        val line = Regex("(\\d+\\.\\d+)").find(bet.selection)?.groupValues?.get(1)?.toDoubleOrNull()
-                        if (line != null) {
-                            val won = totalGoals > line
-                            (if (won) BetStatus.WON else BetStatus.LOST) to "Total $totalGoals vs Over $line"
-                        } else null
-                    }
-                    sel.contains("under") -> {
-                        val line = Regex("(\\d+\\.\\d+)").find(bet.selection)?.groupValues?.get(1)?.toDoubleOrNull()
-                        if (line != null) {
-                            val won = totalGoals < line
-                            (if (won) BetStatus.WON else BetStatus.LOST) to "Total $totalGoals vs Under $line"
-                        } else null
-                    }
-                    homeNorm.split(" ").filter { it.length >= 4 }.any { sel.contains(it) } -> {
+                    homeMatchesSel && !awayMatchesSel -> {
                         val won = hScore > aScore
                         (if (won) BetStatus.WON else BetStatus.LOST) to "${game.homeTeam} ($hScore-$aScore)"
                     }
-                    awayNorm.split(" ").filter { it.length >= 4 }.any { sel.contains(it) } -> {
+                    awayMatchesSel && !homeMatchesSel -> {
                         val won = aScore > hScore
                         (if (won) BetStatus.WON else BetStatus.LOST) to "${game.awayTeam} ($hScore-$aScore)"
                     }

@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.betterplacebet.domain.model.AzuroSlipLeg
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.LiveMatchInfo
 import com.betterplacebet.domain.model.MatchOddsCard
 import com.betterplacebet.domain.model.ParlayLegInput
@@ -310,40 +311,48 @@ fun SignalsHomeScreen(
                     val condId = pick.azuroConditionId ?: "bridge_${pick.eventId}"
                     val outId = pick.azuroOutcomeId ?: pick.recommendedSelection
                     val pickLegId = "${pick.eventId}_${condId}_${outId}"
+                    val isAzuroPick = pick.bestVenue == BookmakerVenue.AZURO ||
+                        (!pick.azuroConditionId.isNullOrBlank() && !pick.azuroConditionId.startsWith("bridge_"))
+                    val openTicket = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenTradeTicket(
+                            TradeTicketPrefill(
+                                matchName = pick.matchTitle,
+                                sport = pick.sport,
+                                market = pick.marketLabel,
+                                selection = pick.recommendedSelection,
+                                sharpFairOdds = pick.fairDecimalOdds,
+                                suggestedOfferedOdds = pick.referenceOdds,
+                                defaultVenue = pick.bestVenue ?: uiState.previewVenue,
+                                consensusConfidence = pick.confidencePercent / 100.0
+                            )
+                        )
+                    }
                     LuxurySignalCard(
                         pick = pick,
-                        isInAzuroSlip = pickLegId in selectedLegIds,
-                        onOpenDetails = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenTradeTicket(
-                                TradeTicketPrefill(
-                                    matchName = pick.matchTitle,
-                                    sport = pick.sport,
-                                    market = pick.marketLabel,
-                                    selection = pick.recommendedSelection,
-                                    sharpFairOdds = pick.fairDecimalOdds,
-                                    suggestedOfferedOdds = pick.referenceOdds,
-                                    defaultVenue = pick.bestVenue ?: uiState.previewVenue,
-                                    consensusConfidence = pick.confidencePercent / 100.0
-                                )
-                            )
-                        },
+                        isAzuroPick = isAzuroPick,
+                        isInAzuroSlip = isAzuroPick && pickLegId in selectedLegIds,
+                        onOpenDetails = openTicket,
                         onToggleAzuroSlip = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.toggleAzuroSlipLeg(
-                                AzuroSlipLeg(
-                                    id = pickLegId,
-                                    gameId = pick.eventId,
-                                    conditionId = condId,
-                                    outcomeId = outId,
-                                    matchTitle = pick.matchTitle,
-                                    sport = pick.sport,
-                                    marketLabel = pick.marketLabel,
-                                    selectionLabel = pick.recommendedSelection,
-                                    decimalOdds = pick.referenceOdds,
-                                    sharpFairOdds = pick.fairDecimalOdds
+                            if (isAzuroPick) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.toggleAzuroSlipLeg(
+                                    AzuroSlipLeg(
+                                        id = pickLegId,
+                                        gameId = pick.eventId,
+                                        conditionId = condId,
+                                        outcomeId = outId,
+                                        matchTitle = pick.matchTitle,
+                                        sport = pick.sport,
+                                        marketLabel = pick.marketLabel,
+                                        selectionLabel = pick.recommendedSelection,
+                                        decimalOdds = pick.referenceOdds,
+                                        sharpFairOdds = pick.fairDecimalOdds
+                                    )
                                 )
-                            )
+                            } else {
+                                openTicket()
+                            }
                         }
                     )
                 }
@@ -400,11 +409,12 @@ fun SignalsHomeScreen(
                                     liveInfo = lv,
                                     onClick = {
                                         val matched = cachedMatches.firstOrNull { c ->
-                                            c.homeTeam.contains(lv.homeTeam, true) || lv.homeTeam.contains(c.homeTeam, true)
+                                            (c.homeTeam.contains(lv.homeTeam, true) || lv.homeTeam.contains(c.homeTeam, true)) &&
+                                                (c.awayTeam.contains(lv.awayTeam, true) || lv.awayTeam.contains(c.awayTeam, true))
                                         }
                                         val card = matched ?: MatchOddsCard(
                                             eventId = "espn_${lv.espnEventId}",
-                                            sport = SportType.FOOTBALL,
+                                            sport = guessHomeSportFromEspnPath(lv.espnPath),
                                             leagueName = lv.leagueLabel,
                                             homeTeam = lv.homeTeam,
                                             awayTeam = lv.awayTeam,
@@ -504,4 +514,13 @@ private fun LiveTickerPillCard(
             TabularText(liveInfo.awayScore, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TerminalColors.EvGreenBright)
         }
     }
+}
+
+private fun guessHomeSportFromEspnPath(path: String): SportType = when {
+    path.startsWith("soccer") -> SportType.FOOTBALL
+    path.startsWith("basketball") -> SportType.NBA
+    path.startsWith("hockey") -> SportType.NHL
+    path.startsWith("football") -> SportType.NFL
+    path.startsWith("tennis") -> SportType.TENNIS
+    else -> SportType.FOOTBALL
 }

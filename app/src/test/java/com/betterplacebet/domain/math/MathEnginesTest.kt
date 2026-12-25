@@ -664,5 +664,99 @@ class MathEnginesTest {
         assertTrue("Compounded +8% x +8% combo EV should exceed +15%", bundle.suggestedCombo!!.comboNetEvPercent > 15.0)
         assertTrue(bundle.suggestedCombo!!.comboBeatsSingles)
         assertNotNull(bundle.playNow.first().personalEdgeNoteHr)
+        // Simultaneous Kelly scaled stake must match reasonHr text
+        val firstPick = bundle.playNow.first()
+        val expectedRounded = String.format(java.util.Locale.US, "%.0f", firstPick.recommendedStakeEur)
+        assertTrue(
+            "reasonHr (${firstPick.reasonHr}) must reflect scaled stake €${expectedRounded}",
+            firstPick.reasonHr.contains("Kelly ulog: €$expectedRounded")
+        )
+    }
+
+    @Test
+    fun liveInPlayModel_matchesNonStandardHomeAwayDrawOutcomeOrdering() {
+        val now = System.currentTimeMillis()
+        // Outcomes ordered [Home, Away, Draw] (common on The Odds API) — Draw is at index 2, NOT index 1!
+        val card = MatchOddsCard(
+            eventId = "live_order",
+            sport = SportType.FOOTBALL,
+            leagueName = "Premier League",
+            homeTeam = "Arsenal",
+            awayTeam = "Chelsea",
+            commenceTimeEpochMs = now - 4_500_000L,
+            fetchedAtEpochMs = now,
+            isPropOrNiche = false,
+            sharpSourceName = "Pinnacle",
+            markets = listOf(
+                MarketLine("h2h", "1X2", listOf(
+                    OutcomeOdds("Arsenal", null, 1.05, "Pinnacle", 0.78, 1.28),
+                    OutcomeOdds("Chelsea", null, 12.0, "Pinnacle", 0.08, 12.50, azuroDecimalOdds = 12.0),
+                    OutcomeOdds("Draw", null, 5.50, "Pinnacle", 0.14, 7.14, azuroDecimalOdds = 20.0)
+                ), 3.0, DevigMethod.SHIN, 0.95)
+            )
+        )
+        val live = LiveMatchInfo(
+            espnEventId = "e_ord", espnPath = "soccer/eng.1", leagueLabel = "EPL",
+            homeTeam = "Arsenal", awayTeam = "Chelsea",
+            homeScore = "1", awayScore = "0", statusClock = "75'",
+            isLive = true, isFinished = false
+        )
+        val proj = LiveInPlayModelEngine.project(card, live)!!
+        // Signal must highlight Draw (true mispricing @ 9.50 vs ~5.5 fair), NOT falsely pair Away @ 12.0 with Draw's prob!
+        assertTrue(
+            "Expected Draw signal rather than mis-indexed Chelsea signal, got: ${proj.hedgeOrValueSignalHr}",
+            proj.hedgeOrValueSignalHr?.contains("Draw") == true
+        )
+    }
+
+    @Test
+    fun nonDomesticSlippageAndVoidClvExclusion_workConsistently() {
+        val cloudbetWithFee = CroatianTaxEngine.calculate(
+            stakeEur = 100.0,
+            rawOdds = 2.04,
+            venue = BookmakerVenue.CLOUDBET,
+            polymarketSlippagePercent = 2.0
+        )
+        assertEquals(2.00, cloudbetWithFee.netEffectiveOdds, 1e-6)
+
+        val hedgeWithFee = ArbitrageAndBonusEngine.calculateBonusHedge(
+            mode = BonusMode.FREEBET_SNR,
+            bonusStakeEur = 50.0,
+            backRawOdds = 5.0,
+            backVenue = BookmakerVenue.SUPERSPORT,
+            backApplyMt = false,
+            backApplyTax = true,
+            hedgeRawOdds = 1.25,
+            hedgeVenue = BookmakerVenue.CLOUDBET,
+            hedgeSlippageOrCommissionPercent = 2.0
+        )
+        val hedgeNoFee = ArbitrageAndBonusEngine.calculateBonusHedge(
+            mode = BonusMode.FREEBET_SNR,
+            bonusStakeEur = 50.0,
+            backRawOdds = 5.0,
+            backVenue = BookmakerVenue.SUPERSPORT,
+            backApplyMt = false,
+            backApplyTax = true,
+            hedgeRawOdds = 1.25,
+            hedgeVenue = BookmakerVenue.CLOUDBET,
+            hedgeSlippageOrCommissionPercent = 0.0
+        )
+        assertTrue("2% hedge commission must lower guaranteed cash", hedgeWithFee.guaranteedCashProfitEur < hedgeNoFee.guaranteedCashProfitEur)
+
+        // VOID bet must not pollute portfolio avgClvPercent
+        val bets = listOf(
+            BetRecord(
+                id = 1, matchName = "A vs B", sport = SportType.FOOTBALL, market = "1X2", selection = "A",
+                bookmaker = BookmakerVenue.AZURO, stakeEur = 50.0, rawOdds = 2.10, netEffectiveOdds = 2.10,
+                hrMtApplied = false, hrTaxApplied = false, closingSharpOdds = 2.00, status = BetStatus.WON
+            ),
+            BetRecord(
+                id = 2, matchName = "C vs D", sport = SportType.FOOTBALL, market = "1X2", selection = "C",
+                bookmaker = BookmakerVenue.AZURO, stakeEur = 50.0, rawOdds = 1.50, netEffectiveOdds = 1.50,
+                hrMtApplied = false, hrTaxApplied = false, closingSharpOdds = 2.00, status = BetStatus.VOID
+            )
+        )
+        val summary = ClvEngine.buildPortfolioSummary(bets, 1000.0)
+        assertEquals(5.0, summary.avgClvPercent ?: 0.0, 1e-6)
     }
 }

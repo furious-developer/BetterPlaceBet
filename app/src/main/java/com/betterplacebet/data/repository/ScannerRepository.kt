@@ -21,6 +21,7 @@ import com.betterplacebet.domain.math.SharpConsensusEngine
 import com.betterplacebet.domain.model.AzuroMarketCard
 import com.betterplacebet.domain.model.BetStatus
 import com.betterplacebet.domain.model.BookmakerMatrixRow
+import com.betterplacebet.domain.model.BookmakerVenue
 import com.betterplacebet.domain.model.DevigMethod
 import com.betterplacebet.domain.model.LeagueOption
 import com.betterplacebet.domain.model.LiveMatchInfo
@@ -52,6 +53,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 class ScannerRepository(
     private val database: BetterPlaceBetDatabase,
@@ -123,10 +125,7 @@ class ScannerRepository(
                         dto.key == "soccer_portugal_primeira_liga" -> "soccer/por.1"
                         else -> ""
                     }
-                    val shortLbl = dto.title
-                        .replace("ATP ", "ATP ")
-                        .replace("WTA ", "WTA ")
-                        .take(12)
+                    val shortLbl = dto.title.trim().take(12)
                     list.add(
                         LeagueOption(
                             apiKey = dto.key,
@@ -203,6 +202,7 @@ class ScannerRepository(
         "cloudbet",
         "betcris",
         "lowvig",
+        "bookmaker",
         "betonlineag",
         "marathonbet"
     )
@@ -271,9 +271,6 @@ class ScannerRepository(
         }
     }
 
-    fun observeAllPinnedWatchlist(): Flow<List<PinnedWatchlistEntity>> =
-        database.watchlistDao().observeAll()
-
     fun observeLiveTape(eventId: String): Flow<List<LiveTapePoint>> =
         database.liveTapeDao().observeForEvent(eventId).map { list -> list.map { it.toDomain() } }
 
@@ -290,7 +287,7 @@ class ScannerRepository(
             false
         } else {
             val h2h = card.markets.firstOrNull { it.marketKey == "h2h" }
-            val homeOdds = h2h?.outcomes?.firstOrNull()?.sharpRawOdds
+            val homeOdds = findHomeOutcome(h2h?.outcomes.orEmpty(), card.homeTeam)?.sharpRawOdds
             val scoreStr = card.liveInfo?.let { "${it.homeScore}-${it.awayScore}" } ?: ""
             database.watchlistDao().upsert(
                 PinnedWatchlistEntity(
@@ -381,10 +378,16 @@ class ScannerRepository(
         val outcomes = h2h?.outcomes.orEmpty()
         if (outcomes.size < 2) return
 
-        val homeOdds = outcomes.first().sharpRawOdds
-        val awayOdds = outcomes.last().sharpRawOdds
-        val drawOdds = if (outcomes.size >= 3) outcomes[1].sharpRawOdds else null
-        val polyPrice = outcomes.first().polymarketPrice
+        val drawOut = outcomes.firstOrNull { it.name.contains("draw", true) || it.name.equals("x", true) }
+        val homeOut = findHomeOutcome(outcomes, card.homeTeam) ?: outcomes.first()
+        val awayOut = outcomes.firstOrNull {
+            it !== homeOut && it !== drawOut && (it.name.contains(card.awayTeam, true) || card.awayTeam.contains(it.name, true))
+        } ?: outcomes.lastOrNull { it !== homeOut && it !== drawOut } ?: outcomes.last()
+
+        val homeOdds = homeOut.sharpRawOdds
+        val awayOdds = awayOut.sharpRawOdds
+        val drawOdds = drawOut?.sharpRawOdds
+        val polyPrice = homeOut.polymarketPrice
         val latestEventNote = liveInfo?.timeline?.firstOrNull()?.let { "${it.clock} ${it.detail}" }.orEmpty()
 
         database.liveTapeDao().insert(
@@ -412,7 +415,8 @@ class ScannerRepository(
         sport: SportType,
         marketFilter: MarketFilter,
         leagueKeyOverride: String? = null,
-        timeHorizon: TimeHorizonFilter = TimeHorizonFilter.HOURS_24
+        timeHorizon: TimeHorizonFilter = TimeHorizonFilter.HOURS_24,
+        preserveExistingCache: Boolean = false
     ): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
         runCatching {
             val apiKey = prefs.settings.value.oddsApiKey.trim()
@@ -507,10 +511,17 @@ class ScannerRepository(
                 }
             }
 
-            database.eventDao().clearSportEvents(sport.name, isPropOrNiche)
+            if (!preserveExistingCache) {
+                if (isPropOrNiche) {
+                    database.eventDao().clearSportNicheExcludingProps(sport.name)
+                } else {
+                    database.eventDao().clearSportEvents(sport.name, false)
+                }
+            }
             if (entities.isNotEmpty()) {
                 database.eventDao().upsertAll(entities)
             }
+            database.eventDao().pruneExpired(fetchedAt - 12L * 3600 * 1000)
             if (newSnapshots.isNotEmpty()) {
                 database.oddsSnapshotDao().insertAll(newSnapshots)
             }
@@ -576,9 +587,7 @@ class ScannerRepository(
     }
 
     suspend fun enrichOcrWithCachedFairOdds(ocr: SlipOcrResult): SlipOcrResult = withContext(Dispatchers.Default) {
-        val allCached = SportType.entries.flatMap {
-            database.eventDao().getEventsSync(it.name, false)
-        }
+        val allCached = database.eventDao().getAllEventsSync()
         if (allCached.isEmpty()) return@withContext ocr
 
         val devigMethod = prefs.settings.value.devigMethod
@@ -824,11 +833,13 @@ class ScannerRepository(
         val refreshRes = refreshSportOdds(sport, MarketFilter.MAIN_LINES)
         refreshPolymarketMarkets(includeAllCategories = false)
 
-        // Check Watchlist matches for live goals or >5% sharp steam drops
+        // Check Watchlist matches for live goals or >5% sharp steam drops across all cached sports
         val pinned = database.watchlistDao().getAllSync()
         val liveList = _liveScores.value
-        val entities = database.eventDao().getEventsSync(sport.name, false)
-        val method = prefs.settings.value.devigMethod
+        val allEntities = database.eventDao().getAllEventsSync()
+        val entities = allEntities.filter { it.sport == sport.name && !it.isPropOrNiche }
+        val settings = prefs.settings.value
+        val method = settings.devigMethod
 
         for (pin in pinned) {
             val lv = liveList.firstOrNull {
@@ -839,15 +850,19 @@ class ScannerRepository(
                 alerts.add("⚽ GOAL / SCORE: ${pin.matchTitle} now $newScore (${lv.statusClock})")
             }
 
-            val cachedEv = entities.firstOrNull { it.eventId == pin.eventId }
+            val cachedEv = allEntities.firstOrNull { it.eventId == pin.eventId }
             val newHomeOdds = cachedEv?.let {
-                buildMatchCard(it, method, emptyMap(), emptyList(), lv, true)
-                    .markets.firstOrNull { m -> m.marketKey == "h2h" }?.outcomes?.firstOrNull()?.sharpRawOdds
+                val card = buildMatchCard(it, method, emptyMap(), emptyList(), lv, true)
+                val h2h = card.markets.firstOrNull { m -> m.marketKey == "h2h" }
+                findHomeOutcome(h2h?.outcomes.orEmpty(), card.homeTeam)?.sharpRawOdds
             }
             if (newHomeOdds != null && pin.lastSharpOddsHome != null && pin.lastSharpOddsHome > 1.0) {
                 val dropPct = ((pin.lastSharpOddsHome - newHomeOdds) / pin.lastSharpOddsHome) * 100.0
                 if (dropPct >= 5.0) {
-                    alerts.add("📉 STEAM -${String.format("%.1f", dropPct)}%: ${pin.matchTitle} (${String.format("%.2f", pin.lastSharpOddsHome)} → ${String.format("%.2f", newHomeOdds)})")
+                    alerts.add(
+                        "📉 STEAM -${String.format(Locale.US, "%.1f", dropPct)}%: ${pin.matchTitle} " +
+                            "(${String.format(Locale.US, "%.2f", pin.lastSharpOddsHome)} → ${String.format(Locale.US, "%.2f", newHomeOdds)})"
+                    )
                 }
             }
             if (newScore != null || newHomeOdds != null) {
@@ -867,15 +882,36 @@ class ScannerRepository(
 
         entities.forEach { entity ->
             val card = buildMatchCard(entity, method, snapshotsByKey, polyCards, null, false)
-            if ((card.polymarketArbPercent ?: 0.0) >= 0.5) {
-                alerts.add("ARB ${String.format("%.2f", card.polymarketArbPercent)}%: ${card.matchTitle} (Polymarket vs ${card.sharpSourceName})")
+            if ((card.polymarketArbPercent ?: 0.0) >= 0.5 &&
+                (BookmakerVenue.POLYMARKET in settings.enabledVenues || BookmakerVenue.AZURO in settings.enabledVenues)
+            ) {
+                alerts.add("ARB ${String.format(Locale.US, "%.2f", card.polymarketArbPercent)}%: ${card.matchTitle} (Crypto vs ${card.sharpSourceName})")
             }
             card.markets.forEach { market ->
                 market.outcomes.forEach { out ->
-                    val soft = out.bestSoftOdds ?: return@forEach
-                    val ev = (out.fairProbability * soft - 1.0) * 100.0
+                    val candidateOffers = mutableListOf<Pair<String, Double>>()
+                    if (BookmakerVenue.AZURO in settings.enabledVenues && out.azuroDecimalOdds != null) {
+                        candidateOffers.add("Azuro" to out.azuroDecimalOdds)
+                    }
+                    if (BookmakerVenue.POLYMARKET in settings.enabledVenues && out.polymarketDecimalOdds != null) {
+                        val slipAdj = out.polymarketDecimalOdds / (1.0 + settings.polymarketSlippagePercent / 100.0)
+                        candidateOffers.add("Polymarket" to slipAdj)
+                    }
+                    val soft = out.bestSoftOdds
+                    if (soft != null) {
+                        val isCloudbet = out.bestSoftBookmakerKey.equals("cloudbet", true) ||
+                            out.bestSoftBookmaker.orEmpty().contains("cloudbet", true)
+                        if ((isCloudbet && BookmakerVenue.CLOUDBET in settings.enabledVenues) || settings.includeEuOddsApiSoftBooks) {
+                            candidateOffers.add((out.bestSoftBookmaker ?: "EU Soft") to soft)
+                        }
+                    }
+                    val best = candidateOffers.maxByOrNull { it.second } ?: return@forEach
+                    val ev = (out.fairProbability * best.second - 1.0) * 100.0
                     if (ev >= minEvPercent) {
-                        alerts.add("+${String.format("%.1f", ev)}% EV: ${card.matchTitle} · ${out.name} @ ${String.format("%.2f", soft)} (${out.bestSoftBookmaker})")
+                        alerts.add(
+                            "+${String.format(Locale.US, "%.1f", ev)}% EV: ${card.matchTitle} · ${out.name} " +
+                                "@ ${String.format(Locale.US, "%.2f", best.second)} (${best.first})"
+                        )
                     }
                 }
             }
@@ -1184,11 +1220,13 @@ class ScannerRepository(
             primarySharpTitle
         }
 
-        // Build Multi-Book Odds Matrix (H2H) with >2.5% Outlier detection
+        // Build Multi-Book Odds Matrix (H2H) with >2.5% Outlier detection (excluding US-only books)
         val h2hConsensus = marketLines.firstOrNull { it.marketKey == "h2h" }
         val matrixRows = if (h2hConsensus != null) {
             val rows = mutableListOf<BookmakerMatrixRow>()
-            bookmakers.forEach { bk ->
+            bookmakers
+                .filter { it.key.lowercase() !in usOnlySoftBookKeys }
+                .forEach { bk ->
                 val bkH2h = bk.markets.firstOrNull { it.key == "h2h" } ?: return@forEach
                 val aligned = h2hConsensus.outcomes.map { target ->
                     bkH2h.outcomes.firstOrNull { it.name.equals(target.name, ignoreCase = true) }?.price ?: 0.0
@@ -1376,6 +1414,15 @@ class ScannerRepository(
         val ta = a.split(" ").filter { it.length >= 4 }.toSet()
         val tb = b.split(" ").filter { it.length >= 4 }.toSet()
         return ta.isNotEmpty() && tb.isNotEmpty() && ta.intersect(tb).isNotEmpty()
+    }
+
+    private fun findHomeOutcome(outcomes: List<OutcomeOdds>, homeTeam: String): OutcomeOdds? {
+        val homeNorm = normalizeTeamString(homeTeam)
+        return outcomes.firstOrNull { out ->
+            val outNorm = normalizeTeamString(out.name)
+            outNorm != "draw" && outNorm != "x" &&
+                (outNorm.contains(homeNorm) || homeNorm.contains(outNorm) || tokensOverlap(outNorm, homeNorm))
+        } ?: outcomes.firstOrNull { !it.name.contains("draw", true) && !it.name.equals("x", true) }
     }
 
     private fun selectPrimarySharpBookmaker(bookmakers: List<OddsBookmakerDto>): OddsBookmakerDto? {

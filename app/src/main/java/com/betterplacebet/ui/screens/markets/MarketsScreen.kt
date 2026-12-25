@@ -79,7 +79,6 @@ fun MarketsScreen(
     onOpenLeaguePicker: () -> Unit,
     onOpenFilters: () -> Unit,
     onOpenTradeTicket: (TradeTicketPrefill) -> Unit,
-    onOpenCalculators: () -> Unit,
     onOpenMatchDetail: (card: MatchOddsCard, initialTab: Int) -> Unit,
     onOpenWalletConnect: () -> Unit
 ) {
@@ -106,15 +105,13 @@ fun MarketsScreen(
 
     val selectedLegIds = remember(uiState.azuroSlipLegs) { uiState.azuroSlipLegs.map { it.id }.toSet() }
 
-    val filteredPoly = remember(polyEvents, uiState.selectedSport, uiState.searchQuery, subTab) {
+    val filteredPoly = remember(polyEvents, uiState.selectedSport, uiState.searchQuery) {
         val q = uiState.searchQuery.trim().lowercase()
         val sp = uiState.selectedSport
-        if (q.isNotBlank()) {
-            polyEvents.filter { it.title.lowercase().contains(q) || it.question.lowercase().contains(q) }
-        } else if (sp == null || subTab == 3) {
-            polyEvents
-        } else {
-            polyEvents.filter { it.sportGuess == sp }
+        polyEvents.filter { ev ->
+            val spOk = sp == null || ev.sportGuess == sp
+            val qOk = q.isBlank() || ev.title.lowercase().contains(q) || ev.question.lowercase().contains(q)
+            spOk && qOk
         }
     }
 
@@ -128,11 +125,16 @@ fun MarketsScreen(
         }
     }
 
-    val liveCards = remember(liveScoreboard, filteredMatches, uiState.searchQuery) {
+    val liveCards = remember(liveScoreboard, filteredMatches, uiState.selectedSport, uiState.searchQuery) {
         val q = uiState.searchQuery.trim().lowercase()
-        val espnLive = liveScoreboard.filter { it.isLive || !it.isFinished }.filter {
-            q.isBlank() || it.homeTeam.lowercase().contains(q) || it.awayTeam.lowercase().contains(q) || it.leagueLabel.lowercase().contains(q)
-        }
+        val sp = uiState.selectedSport
+        val espnLive = liveScoreboard
+            .filter { it.isLive }
+            .filter { lv ->
+                val spOk = sp == null || guessSportFromEspnPath(lv.espnPath) == sp
+                val qOk = q.isBlank() || lv.homeTeam.lowercase().contains(q) || lv.awayTeam.lowercase().contains(q) || lv.leagueLabel.lowercase().contains(q)
+                spOk && qOk
+            }
         espnLive.map { lv ->
             filteredMatches.firstOrNull { c ->
                 (c.homeTeam.contains(lv.homeTeam, true) || lv.homeTeam.contains(c.homeTeam, true)) &&
@@ -150,7 +152,7 @@ fun MarketsScreen(
                 markets = emptyList(),
                 liveInfo = lv
             )
-        }.sortedByDescending { it.liveInfo?.isLive == true }
+        }
     }
 
     Column(
@@ -212,7 +214,10 @@ fun MarketsScreen(
                 onSelect = { idx ->
                     subTab = idx
                     when (idx) {
-                        1 -> viewModel.refreshLiveScoresOnly()
+                        1 -> {
+                            viewModel.selectSourceFilter(SourceFilter.ALL)
+                            viewModel.refreshLiveScoresOnly()
+                        }
                         2 -> viewModel.selectSourceFilter(SourceFilter.AZURO)
                         3 -> viewModel.selectSourceFilter(SourceFilter.POLYMARKET)
                         else -> viewModel.selectSourceFilter(SourceFilter.ALL)
@@ -296,11 +301,9 @@ fun MarketsScreen(
                                 timeHorizonLabel = uiState.timeHorizon.label,
                                 hasOddsApiKey = settings.oddsApiKey.isNotBlank(),
                                 onRefresh = { viewModel.refreshCurrentView() },
-                                onSyncLiveOnly = viewModel::refreshLiveScoresOnly,
                                 onOpenTradeTicket = {
                                     onOpenTradeTicket(TradeTicketPrefill(sport = uiState.selectedSport ?: SportType.FOOTBALL, defaultVenue = uiState.previewVenue))
-                                },
-                                onOpenCalculators = onOpenCalculators
+                                }
                             )
                         }
                     } else {

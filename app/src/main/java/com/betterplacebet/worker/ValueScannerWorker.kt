@@ -132,13 +132,17 @@ class PreKickoffClvWorker(
 
         val sportName = inputData.getString(KEY_SPORT) ?: return Result.success()
         val sport = runCatching { SportType.valueOf(sportName) }.getOrNull() ?: return Result.success()
+        val leagueKey = inputData.getString(KEY_LEAGUE)?.takeIf { it.isNotBlank() }
 
         // Refreshing the sport ~15 min before kickoff automatically runs autoHarvestClosingOdds()
+        // without wiping the user's cached 3d/7d/All matches.
         runCatching {
             scannerRepository.refreshSportOdds(
                 sport = sport,
                 marketFilter = MarketFilter.MAIN_LINES,
-                timeHorizon = TimeHorizonFilter.HOURS_24
+                leagueKeyOverride = leagueKey,
+                timeHorizon = TimeHorizonFilter.HOURS_24,
+                preserveExistingCache = true
             )
         }
         return Result.success()
@@ -146,6 +150,7 @@ class PreKickoffClvWorker(
 
     companion object {
         const val KEY_SPORT = "sport_name"
+        const val KEY_LEAGUE = "league_key"
         const val WORK_PREFIX = "bpb_pre_kickoff_clv_"
     }
 }
@@ -179,7 +184,8 @@ class BackgroundScannerScheduler(private val context: Context) {
     fun schedulePreKickoffClv(
         matchKey: String,
         sport: SportType,
-        commenceTimeEpochMs: Long
+        commenceTimeEpochMs: Long,
+        leagueKey: String? = null
     ) {
         val now = System.currentTimeMillis()
         val targetTimeMs = commenceTimeEpochMs - 15L * 60_000L
@@ -191,6 +197,7 @@ class BackgroundScannerScheduler(private val context: Context) {
             .build()
         val data = Data.Builder()
             .putString(PreKickoffClvWorker.KEY_SPORT, sport.name)
+            .apply { if (!leagueKey.isNullOrBlank()) putString(PreKickoffClvWorker.KEY_LEAGUE, leagueKey) }
             .build()
         val req = OneTimeWorkRequestBuilder<PreKickoffClvWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
